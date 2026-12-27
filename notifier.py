@@ -1,6 +1,7 @@
 import json
 import os
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -49,11 +50,21 @@ def fetch_curseforge_mods() -> list[dict]:
         headers={
             "x-api-key": CURSEFORGE_API_KEY,
             "Accept": "application/json",
-            "User-Agent": "mod-discord-notifier/1.0",
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
         },
     )
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        payload = json.loads(resp.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        body_preview = e.read().decode("utf-8", "replace")[:300]
+        print(
+            f"[CurseForge] HTTPError code={e.code} reason={e.reason} "
+            f"key_hint=(len={len(CURSEFORGE_API_KEY)}, starts_with_$2a$={CURSEFORGE_API_KEY.startswith('$2a$')}) "
+            f"body={body_preview!r}",
+            file=sys.stderr,
+        )
+        raise
 
     results = []
     for mod in payload.get("data", []):
