@@ -25,7 +25,20 @@ EVO_BOUNDS = {
     "max_dl_ceil": 100000,
     "max_learned_banned": 25,
     "max_log_entries": 30,
+    "max_vocab": 120,
     "allowed_sorts": ("updated", "follows", "newest"),
+}
+
+VOCAB_STOPWORDS = {
+    "this", "that", "with", "from", "your", "have", "will", "into", "more", "some",
+    "when", "what", "which", "about", "there", "their", "them", "then", "than",
+    "they", "were", "been", "being", "also", "only", "just", "very", "make", "makes",
+    "adds", "added", "adding", "minecraft", "fabric", "forge", "neoforge", "quilt",
+    "mod", "mods", "version", "versions", "simple", "better", "custom", "using",
+    "allows", "allow", "player", "players", "game", "world", "item", "items",
+    "block", "blocks", "server", "client", "config", "support", "based", "like",
+    "over", "under", "other", "every", "each", "many", "much", "such", "does",
+    "work", "works", "used", "need", "needs", "want", "good", "best", "cool",
 }
 
 UA = "idea-generator-bot/4.0 (https://github.com/minecraftmrpale-stack/mod-discord-notifier-)"
@@ -312,6 +325,7 @@ def load_evolution() -> dict:
         "action_weights": {},
         "target_weights": {},
         "learned_banned_tags": [],
+        "learned_vocab": {},
         "evolution_log": ["Gen 1: Initial Villager Brain."],
     }
     if os.path.exists(EVOLUTION_FILE):
@@ -352,8 +366,54 @@ def _enforce_evolution_bounds(evo: dict) -> dict:
     evo["learned_banned_tags"] = [str(x).lower() for x in (evo.get("learned_banned_tags") or [])][
         : EVO_BOUNDS["max_learned_banned"]
     ]
+    raw_vocab = evo.get("learned_vocab") or {}
+    if isinstance(raw_vocab, dict):
+        vocab_items = list(raw_vocab.items())[-EVO_BOUNDS["max_vocab"] :]
+        evo["learned_vocab"] = {str(k).lower(): str(v) for k, v in vocab_items if k and v}
+    else:
+        evo["learned_vocab"] = {}
     evo["evolution_log"] = list(evo.get("evolution_log") or [])[-EVO_BOUNDS["max_log_entries"] :]
     return evo
+
+
+def learn_words_from_text(text: str, max_new: int = 2) -> list[tuple[str, str]]:
+    if not text:
+        return []
+    evo = load_evolution()
+    vocab = evo.setdefault("learned_vocab", {})
+    raw_words = re.findall(r"\b[a-zA-Z]{4,15}\b", text)
+    candidates = []
+    seen_local = set()
+    for w in raw_words:
+        lw = w.lower()
+        if lw in VOCAB_STOPWORDS or lw in vocab or lw in seen_local:
+            continue
+        seen_local.add(lw)
+        candidates.append(lw)
+
+    random.shuffle(candidates)
+    newly_learned: list[tuple[str, str]] = []
+    for word in candidates[: max_new * 2]:
+        if len(newly_learned) >= max_new:
+            break
+        meaning = translate_to_arabic(word)
+        if meaning:
+            meaning = meaning.split(",")[0].split("،")[0].strip()
+        if meaning and _is_mostly_arabic(meaning) and len(meaning) <= 32:
+            vocab[word] = meaning
+            newly_learned.append((word, meaning))
+
+    if newly_learned:
+        save_evolution(evo)
+    return newly_learned
+
+
+def pick_learned_word_spark(evo: dict) -> tuple[str, str] | None:
+    vocab = evo.get("learned_vocab") or {}
+    if not vocab:
+        return None
+    w = random.choice(list(vocab.keys()))
+    return w, vocab[w]
 
 
 def save_evolution(evo: dict) -> None:
@@ -491,6 +551,7 @@ def fetch_filtered_modrinth_gem(seen: set[str]) -> dict | None:
     gem["summary_ar"] = translate_to_arabic(gem["summary"])
     highlights_en = extract_key_points_from_markdown(body_md, max_points=3)
     gem["highlights_ar"] = translate_to_arabic(highlights_en) if highlights_en else ""
+    gem["newly_learned"] = learn_words_from_text(f"{gem['title']} {gem['summary']} {highlights_en}", max_new=2)
     return gem
 
 
@@ -801,6 +862,19 @@ def post_idea_pack_with_poll(pack: dict) -> tuple[int, str]:
             desc_lines.append(f"**🔑 أهم النقاط:**\n{gem['highlights_ar']}")
         desc_lines.append(f"• **📊 التحميلات:** `{gem.get('downloads', 0):,}` | **🏷️ التصنيف:** `{gem.get('category', '')}`")
 
+    evo = load_evolution()
+    reused_word = pick_learned_word_spark(evo)
+    if reused_word:
+        en_w, ar_m = reused_word
+        desc_lines.append(
+            f"\n📚 **كلمة تعلّمها القروي وأعاد استخدامها:** `{en_w}` = **{ar_m}** → *تخيّل دمج «{ar_m}» داخل إحدى الأفكار أعلاه!*"
+        )
+
+    newly_learned = gem.get("newly_learned") or []
+    if newly_learned:
+        pairs = " • ".join(f"`{w}` = **{m}**" for w, m in newly_learned)
+        desc_lines.append(f"📖 **تعلّم اليوم:** {pairs} *(قاموس القروي: `{len(evo.get('learned_vocab', {}))}` كلمة)*")
+
     desc_lines.append(f"\n{vr.pick_reply('iq')}")
     desc_lines.append(f"\n🙏 **رجاء القروي:** _{vr.pick_reply('beg')}_")
 
@@ -808,14 +882,13 @@ def post_idea_pack_with_poll(pack: dict) -> tuple[int, str]:
     if pack.get("icon_url"):
         author_obj["icon_url"] = pack["icon_url"]
 
-    evo = load_evolution()
     embed = {
         "author": author_obj,
         "title": "✨ 3 أفكار جديدة غير مستهلكة — اختر الأفضل!",
         "description": "\n".join(desc_lines)[:4096],
         "color": 0x10B981,
         "footer": {
-            "text": f"قروي مستعبد • 🧬 الجيل #{evo['generation']} • {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}"
+            "text": f"قروي مستعبد • 🧬 الجيل #{evo['generation']} • 📚 {len(evo.get('learned_vocab', {}))} كلمة • {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}"
         },
     }
     if gem.get("url"):
