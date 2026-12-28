@@ -23,10 +23,10 @@ EVO_BOUNDS = {
     "min_dl_ceil": 2000,
     "max_dl_floor": 10000,
     "max_dl_ceil": 100000,
-    "max_learned_banned": 25,
+    "max_learned_banned": 100,
     "max_log_entries": 30,
-    "max_vocab": 120,
-    "max_arabic_vocab": 200,
+    "max_vocab": 5000,
+    "max_arabic_vocab": 10000,
     "allowed_sorts": ("updated", "follows", "newest"),
 }
 
