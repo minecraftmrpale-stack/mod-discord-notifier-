@@ -65,7 +65,6 @@ def _get_json(url: str, timeout: int = 15):
 
 def fetch_modrinth_fresh_ideas() -> list[dict]:
     ideas = []
-    # Mix newest (non-overused) and moderately followed (trending) mods
     queries = [
         ("newest", "Modrinth • أحدث الأفكار الصاعدة", 0),
         ("follows", "Modrinth • رائج حالياً", random.choice([0, 20, 40])),
@@ -85,7 +84,6 @@ def fetch_modrinth_fresh_ideas() -> list[dict]:
             downloads = int(hit.get("downloads") or 0)
             if not pid or not title:
                 continue
-            # Prefer non-overused mods (not mega-popular classics)
             if index_mode == "follows" and downloads > 250000:
                 continue
             ideas.append(
@@ -172,7 +170,53 @@ def pick_idea(seen: set[str]) -> dict:
     return random.choice(FALLBACK_IDEAS)
 
 
-def post_idea_with_poll(idea: dict) -> int:
+def _webhook_with_wait(webhook_url: str) -> str:
+    sep = "&" if "?" in webhook_url else "?"
+    return f"{webhook_url}{sep}wait=true"
+
+
+def _webhook_message_url(webhook_url: str, message_id: str) -> str:
+    base = webhook_url.split("?", 1)[0].rstrip("/")
+    return f"{base}/messages/{message_id}"
+
+
+def check_and_handle_skip_vote(state: dict) -> bool:
+    """Checks if the previous poll got a 'Skip' vote (answer_id 6). If so, deletes the old message."""
+    last_msg_id = (state.get("last_message_id") or "").strip()
+    if not last_msg_id or not WEBHOOK_URL:
+        return False
+
+    msg_url = _webhook_message_url(WEBHOOK_URL, last_msg_id)
+    try:
+        req = urllib.request.Request(msg_url, headers={"User-Agent": UA}, method="GET")
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            msg = json.loads(resp.read().decode("utf-8"))
+    except Exception as exc:
+        print(f"[SkipCheck] Could not inspect previous message: {exc}", file=sys.stderr)
+        return False
+
+    results = (msg.get("poll") or {}).get("results") or {}
+    answer_counts = results.get("answer_counts") or []
+    skip_votes = 0
+    for entry in answer_counts:
+        if entry.get("id") == 6:
+            skip_votes = int(entry.get("count") or 0)
+            break
+
+    if skip_votes > 0:
+        print(f"[SkipCheck] Previous idea received {skip_votes} skip vote(s) — replacing it.")
+        try:
+            del_req = urllib.request.Request(msg_url, headers={"User-Agent": UA}, method="DELETE")
+            with urllib.request.urlopen(del_req, timeout=15):
+                print(f"[SkipCheck] Deleted skipped message {last_msg_id}.")
+        except Exception as exc:
+            print(f"[SkipCheck] Could not delete skipped message: {exc}", file=sys.stderr)
+        return True
+
+    return False
+
+
+def post_idea_with_poll(idea: dict) -> tuple[int, str]:
     if not WEBHOOK_URL:
         raise RuntimeError("IDEA_WEBHOOK_URL (or DISCORD_WEBHOOK_URL) is missing.")
 
@@ -216,13 +260,20 @@ def post_idea_with_poll(idea: dict) -> int:
 
     data = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
-        WEBHOOK_URL,
+        _webhook_with_wait(WEBHOOK_URL),
         data=data,
         headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=20) as resp:
-        return resp.status
+        body = resp.read().decode("utf-8", "replace").strip()
+        msg_id = ""
+        if body:
+            try:
+                msg_id = str(json.loads(body).get("id") or "")
+            except Exception:
+                msg_id = ""
+        return resp.status, msg_id
 
 
 def main() -> int:
@@ -230,16 +281,21 @@ def main() -> int:
     state = load_state()
     seen = set(state.get("seen_ids", []))
 
+    if not dry_run:
+        check_and_handle_skip_vote(state)
+
     idea = pick_idea(seen)
     if dry_run:
         print(f"[DRY RUN] {idea['source']} | {idea['title']} | {idea.get('url', '')}")
         return 0
 
-    status = post_idea_with_poll(idea)
+    status, msg_id = post_idea_with_poll(idea)
     if status in (200, 204):
         state.setdefault("seen_ids", []).append(idea["id"])
+        if msg_id:
+            state["last_message_id"] = msg_id
         save_state(state)
-        print(f"Posted idea: {idea['title']} ({idea['id']})")
+        print(f"Posted idea: {idea['title']} ({idea['id']}) msg_id={msg_id}")
         return 0
 
     print(f"Unexpected Discord status: {status}", file=sys.stderr)
