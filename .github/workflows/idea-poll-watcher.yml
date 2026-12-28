@@ -1,9 +1,9 @@
-name: Idea Poll Watcher (Every 12 Minutes)
+name: Idea Poll Watcher (Every 5 Minutes)
 
 on:
   schedule:
-    # Checks Discord poll votes every 12 minutes (24/7)
-    - cron: "*/12 * * * *"
+    # Fastest interval allowed by GitHub Actions (every 5 minutes, 24/7)
+    - cron: "*/5 * * * *"
   workflow_dispatch:
 
 permissions:
