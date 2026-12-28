@@ -90,29 +90,74 @@ def _get_json(url: str, timeout: int = 15):
         return json.loads(resp.read().decode("utf-8"))
 
 
+def _is_mostly_arabic(text: str) -> bool:
+    if not text:
+        return False
+    ar_chars = sum(1 for ch in text if "\u0600" <= ch <= "\u06FF")
+    latin_chars = sum(1 for ch in text if ("a" <= ch.lower() <= "z"))
+    return ar_chars > 0 and ar_chars >= latin_chars * 0.5
+
+
+def _translate_chunk_mymemory(chunk: str) -> str:
+    url = "https://api.mymemory.translated.net/get?langpair=en|ar&q=" + urllib.parse.quote(chunk)
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    if int(data.get("responseStatus") or 0) == 200:
+        out = (data.get("responseData") or {}).get("translatedText") or ""
+        out = out.strip()
+        if out and _is_mostly_arabic(out):
+            return out
+    return ""
+
+
+def _translate_chunk_google(chunk: str) -> str:
+    url = (
+        "https://translate.googleapis.com/translate_a/single"
+        "?client=gtx&sl=auto&tl=ar&dt=t&q=" + urllib.parse.quote(chunk)
+    )
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    out = "".join(seg[0] for seg in (data[0] or []) if seg and seg[0]).strip()
+    return out if _is_mostly_arabic(out) else ""
+
+
 def translate_to_arabic(text: str) -> str:
     clean = (text or "").strip()
-    if not clean:
-        return ""
-    if len(clean) > 1200:
-        clean = clean[:1197] + "..."
-    ar_chars = sum(1 for ch in clean if "\u0600" <= ch <= "\u06FF")
-    if ar_chars > len(clean) * 0.35:
+    if not clean or _is_mostly_arabic(clean):
         return clean
 
-    try:
-        url = (
-            "https://translate.googleapis.com/translate_a/single"
-            "?client=gtx&sl=auto&tl=ar&dt=t&q=" + urllib.parse.quote(clean)
-        )
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        translated = "".join(seg[0] for seg in (data[0] or []) if seg and seg[0]).strip()
-        return translated or clean
-    except Exception as exc:
-        print(f"[Translate] Warning: {exc}", file=sys.stderr)
-        return clean
+    translated_lines = []
+    for raw_line in clean.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        prefix = ""
+        body = line
+        if body.startswith("• "):
+            prefix = "• "
+            body = body[2:].strip()
+        chunk = body[:420]
+        if _is_mostly_arabic(chunk):
+            translated_lines.append(f"{prefix}{chunk}")
+            continue
+
+        out = ""
+        try:
+            out = _translate_chunk_mymemory(chunk)
+        except Exception as exc:
+            print(f"[Translate/MyMemory] Warning: {exc}", file=sys.stderr)
+
+        if not out:
+            try:
+                out = _translate_chunk_google(chunk)
+            except Exception as exc:
+                print(f"[Translate/Google] Warning: {exc}", file=sys.stderr)
+
+        translated_lines.append(f"{prefix}{out or chunk}")
+
+    return "\n".join(translated_lines)
 
 
 def extract_key_points_from_markdown(body: str, max_points: int = 5) -> str:
@@ -133,7 +178,7 @@ def extract_key_points_from_markdown(body: str, max_points: int = 5) -> str:
         if len(line) < 18:
             continue
         lower = line.lower()
-        if any(skip in lower for skip in ("discord", "curseforge", "patreon", "ko-fi", "sponsor", "license", "installation", "requires fabric", "how to install", "credits", "faq")):
+        if any(skip in lower for skip in ("discord", "curseforge", "patreon", "ko-fi", "sponsor", "license", "installation", "requires fabric", "how to install", "credits", "faq", "config library", "my other mods", "required!", "dependency", "donate")):
             continue
         if raw_line.lstrip().startswith(("-", "•", "*")):
             bullets.append(line.lstrip("-•* ").strip()[:160])
@@ -397,14 +442,17 @@ def post_idea_with_poll(idea: dict) -> tuple[int, str]:
     summary_ar = (idea.get("summary_ar") or idea.get("summary") or "فكرة جديدة تم رصدها الآن.").strip()
     highlights_ar = (idea.get("highlights_ar") or "").strip()
 
-    desc_lines = [f"**📝 الملخص (مترجم):**\n{summary_ar}"]
+    summary_label = "📝 الملخص (مترجم):" if _is_mostly_arabic(summary_ar) else "📝 الملخص:"
+    desc_lines = [f"**{summary_label}**\n{summary_ar}"]
     if highlights_ar:
-        desc_lines.append(f"\n**🔑 أهم النقاط من الوصف:**\n{highlights_ar}")
+        hl_label = "🔑 أهم النقاط من الوصف (مترجمة):" if _is_mostly_arabic(highlights_ar) else "🔑 أهم النقاط من الوصف:"
+        desc_lines.append(f"\n**{hl_label}**\n{highlights_ar}")
     if idea.get("downloads") is not None:
         desc_lines.append(f"\n**📊 التحميلات الحالية:** `{idea['downloads']:,}` *(غير مستهلكة!)*")
     desc_lines.append(f"**🏷️ التصنيف:** `{idea.get('category', 'general')}`")
-    desc_lines.append(f"\n✨ **اقتراح التطوير:** {twist}")
-    desc_lines.append(f"_{vr.pick_reply('outro')}_")
+    desc_lines.append(f"\n{vr.pick_reply('iq')}")
+    desc_lines.append(f"✨ **اقتراح التطوير:** {twist}")
+    desc_lines.append(f"\n🙏 **رجاء القروي:** _{vr.pick_reply('beg')}_")
 
     display_title = idea.get("title_ar") or idea.get("title") or "فكرة جديدة"
     embed = {
