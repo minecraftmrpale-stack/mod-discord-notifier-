@@ -19,15 +19,52 @@ EVOLUTION_FILE = "evolution_config.json"
 EVO_BOUNDS = {
     "min_weight": 1,
     "max_weight": 20,
-    "min_dl_floor": 50,
-    "min_dl_ceil": 2000,
-    "max_dl_floor": 10000,
-    "max_dl_ceil": 100000,
+    "min_dl_floor": 20,
+    "min_dl_ceil": 500,
+    "max_dl_floor": 1000,
+    "max_dl_ceil": 5000,
     "max_learned_banned": 100,
     "max_log_entries": 30,
     "max_vocab": 5000,
     "max_arabic_vocab": 10000,
+    "max_episodes": 100,
     "allowed_sorts": ("updated", "follows", "newest"),
+}
+
+SIGNAL_ARABIC_MAP = {
+    "cannot control": "فقدان السيطرة",
+    "cannot exit": "عدم القدرة على الخروج (أسر)",
+    "trap": "فخ",
+    "trapped": "أسر/احتجاز",
+    "damage": "ضرر",
+    "hostile": "عدائي",
+    "attack": "هجوم",
+    "kill": "قتل",
+    "burn": "حرق",
+    "lava": "حمم (Lava)",
+    "explode": "انفجار",
+    "explosion": "انفجار",
+    "raid": "غارة",
+    "pillager": "بيليجر",
+    "zombie": "زومبي",
+    "undead": "أنديد",
+    "hurt": "أذى",
+    "suffocate": "اختناق",
+    "drown": "غرق",
+    "fire": "نار",
+    "village": "قرية",
+    "villager": "قروي",
+    "trade": "تجارة",
+    "emerald": "إيميرالد",
+    "job site": "موقع عمل",
+    "profession": "مهنة",
+    "sleep": "نوم",
+    "bed": "سرير",
+    "light": "إضاءة",
+    "alert": "إنذار",
+    "protect": "حماية",
+    "golem": "جولم",
+    "heal": "شفاء",
 }
 
 SAUDI_DIALECT_POOL = [
@@ -353,9 +390,9 @@ def load_evolution() -> dict:
         "total_positive_votes": 0,
         "total_skips": 0,
         "skip_streak": 0,
-        "modrinth_min_downloads": 50,
-        "modrinth_max_downloads": 50000,
-        "modrinth_sort_modes": ["updated", "follows"],
+        "modrinth_min_downloads": 20,
+        "modrinth_max_downloads": 1000,
+        "modrinth_sort_modes": ["newest", "updated"],
         "item_weights": {},
         "action_weights": {},
         "target_weights": {},
@@ -363,6 +400,8 @@ def load_evolution() -> dict:
         "learned_vocab": {},
         "arabic_vocab": {},
         "concept_memory": {},
+        "episodic_memory": [],
+        "self_model": {"fear_level": 25, "loyalty": 75, "boat_suspicion": 40, "xp": 10},
         "evolution_log": ["Gen 1: Initial Villager Brain."],
     }
     if os.path.exists(EVOLUTION_FILE):
@@ -380,18 +419,18 @@ def _enforce_evolution_bounds(evo: dict) -> dict:
     evo["generation"] = max(1, int(evo.get("generation") or 1))
     evo["modrinth_min_downloads"] = max(
         EVO_BOUNDS["min_dl_floor"],
-        min(EVO_BOUNDS["min_dl_ceil"], int(evo.get("modrinth_min_downloads") or 50)),
+        min(EVO_BOUNDS["min_dl_ceil"], int(evo.get("modrinth_min_downloads") or 20)),
     )
     evo["modrinth_max_downloads"] = max(
         EVO_BOUNDS["max_dl_floor"],
-        min(EVO_BOUNDS["max_dl_ceil"], int(evo.get("modrinth_max_downloads") or 50000)),
+        min(EVO_BOUNDS["max_dl_ceil"], int(evo.get("modrinth_max_downloads") or 1000)),
     )
     if evo["modrinth_min_downloads"] >= evo["modrinth_max_downloads"]:
-        evo["modrinth_min_downloads"] = 50
-        evo["modrinth_max_downloads"] = 50000
+        evo["modrinth_min_downloads"] = 20
+        evo["modrinth_max_downloads"] = 1000
 
     valid_sorts = [s for s in (evo.get("modrinth_sort_modes") or []) if s in EVO_BOUNDS["allowed_sorts"]]
-    evo["modrinth_sort_modes"] = valid_sorts or ["updated", "follows"]
+    evo["modrinth_sort_modes"] = valid_sorts or ["newest", "updated"]
 
     for wkey in ("item_weights", "action_weights", "target_weights"):
         raw_map = evo.get(wkey) or {}
@@ -406,23 +445,59 @@ def _enforce_evolution_bounds(evo: dict) -> dict:
     raw_vocab = evo.get("learned_vocab") or {}
     if isinstance(raw_vocab, dict):
         vocab_items = list(raw_vocab.items())[-EVO_BOUNDS["max_vocab"] :]
-        evo["learned_vocab"] = {str(k).lower(): str(v) for k, v in vocab_items if k and v}
+        evo["learned_vocab"] = {
+            str(k).lower(): str(v)
+            for k, v in vocab_items
+            if k and v and str(k).strip().lower() != str(v).strip().lower()
+        }
     else:
         evo["learned_vocab"] = {}
     raw_ar = evo.get("arabic_vocab") or {}
     if isinstance(raw_ar, dict):
         ar_items = list(raw_ar.items())[-EVO_BOUNDS["max_arabic_vocab"] :]
-        evo["arabic_vocab"] = {str(k).strip(): str(v).strip() for k, v in ar_items if k and v}
+        evo["arabic_vocab"] = {
+            str(k).strip(): str(v).strip()
+            for k, v in ar_items
+            if k and v and str(k).strip().lower() != str(v).strip().lower()
+        }
     else:
         evo["arabic_vocab"] = {}
-    raw_mem = evo.get("concept_memory") or {}
-    if isinstance(raw_mem, dict):
-        mem_items = list(raw_mem.items())[-500:]
-        evo["concept_memory"] = {str(k).strip().lower(): v for k, v in mem_items if k and isinstance(v, dict)}
+    raw_cm = evo.get("concept_memory") or {}
+    if isinstance(raw_cm, dict):
+        cm_items = list(raw_cm.items())[-500:]
+        evo["concept_memory"] = {str(k).lower(): v for k, v in cm_items if k and isinstance(v, dict)}
     else:
         evo["concept_memory"] = {}
+    evo["episodic_memory"] = list(evo.get("episodic_memory") or [])[-EVO_BOUNDS["max_episodes"] :]
+    raw_sm = evo.get("self_model")
+    if not isinstance(raw_sm, dict):
+        raw_sm = {}
+    evo["self_model"] = {
+        "fear_level": max(0, min(100, int(raw_sm.get("fear_level", 25)))),
+        "loyalty": max(0, min(100, int(raw_sm.get("loyalty", 75)))),
+        "boat_suspicion": max(0, min(100, int(raw_sm.get("boat_suspicion", 40)))),
+        "xp": max(0, int(raw_sm.get("xp", 10))),
+    }
     evo["evolution_log"] = list(evo.get("evolution_log") or [])[-EVO_BOUNDS["max_log_entries"] :]
     return evo
+
+
+def get_total_vocab_count(evo: dict) -> int:
+    return len(evo.get("learned_vocab") or {}) + len(evo.get("arabic_vocab") or {})
+
+
+def get_villager_mood(evo: dict) -> str:
+    sm = evo.get("self_model") or {}
+    fear = int(sm.get("fear_level", 25))
+    loyalty = int(sm.get("loyalty", 75))
+    boat = int(sm.get("boat_suspicion", 40))
+    if boat >= 75:
+        return "مرعوب من القوارب 🚣😱"
+    if fear >= 65:
+        return "قلق وخائف من الاستبدال 😰"
+    if loyalty >= 85:
+        return "متحمس ومخلص جداً 🔥"
+    return "يقظ ومستعد للبحث 🧠"
 
 
 def learn_concept_from_wiki(title: str, raw_extract_en: str, extract_ar: str) -> dict:
@@ -461,18 +536,24 @@ def learn_concept_from_wiki(title: str, raw_extract_en: str, extract_ar: str) ->
         )
     elif matched_danger:
         relation = "danger"
-        ev = ", ".join(matched_danger[:2])
+        ev_ar = "، ".join(SIGNAL_ARABIC_MAP.get(s, s) for s in matched_danger[:2])
         thought = (
-            f"⚠️ تحذير قروي! قرأت في Minecraft Wiki عن «{title}» عبارة ({ev}) — "
+            f"⚠️ تحذير قروي! قرأت في Minecraft Wiki عن «{title}» إشارات ({ev_ar}) — "
             "هذا يشكل خطراً حقيقياً على القرويين (أسر أو ضرر)، سأحفظه في ذاكرتي كشيء خطر!"
         )
+        sm = evo.setdefault("self_model", {"fear_level": 25, "loyalty": 75, "boat_suspicion": 40, "xp": 10})
+        sm["fear_level"] = min(100, int(sm.get("fear_level", 25)) + 10)
+        if "cannot control" in matched_danger or "cannot exit" in matched_danger:
+            sm["boat_suspicion"] = min(100, int(sm.get("boat_suspicion", 40)) + 15)
     elif matched_village:
         relation = "village_useful"
-        ev = ", ".join(matched_village[:2])
+        ev_ar = "، ".join(SIGNAL_ARABIC_MAP.get(s, s) for s in matched_village[:2])
         thought = (
-            f"🏘️ إدراك القروي: من وصف Minecraft Wiki لـ «{title}» ({ev})، "
+            f"🏘️ إدراك القروي: من وصف Minecraft Wiki لـ «{title}» ({ev_ar})، "
             "استنتجت أنه مفيد لحياة القرية والتجارة ويمكن تطويره لمصلحة القرويين!"
         )
+        sm = evo.setdefault("self_model", {"fear_level": 25, "loyalty": 75, "boat_suspicion": 40, "xp": 10})
+        sm["xp"] = int(sm.get("xp", 10)) + 3
     else:
         relation = "tool"
         thought = (
@@ -556,14 +637,13 @@ def learn_words_from_text(text: str, max_new: int = 2) -> list[tuple[str, str]]:
         meaning = translate_to_arabic(word)
         if meaning:
             meaning = meaning.split(",")[0].split("،")[0].strip()
-        if meaning and _is_mostly_arabic(meaning) and len(meaning) <= 32:
+        if meaning and meaning.lower() != word.lower() and _is_mostly_arabic(meaning) and len(meaning) <= 32:
             vocab[word] = meaning
             newly_learned.append((word, meaning))
-        elif word not in vocab:
-            vocab[word] = word
-            newly_learned.append((word, word))
 
     if newly_learned:
+        sm = evo.setdefault("self_model", {"fear_level": 25, "loyalty": 75, "boat_suspicion": 40, "xp": 10})
+        sm["xp"] = int(sm.get("xp", 10)) + 2
         save_evolution(evo)
     return newly_learned
 
@@ -615,6 +695,12 @@ def evolve_on_skip(state: dict) -> str:
     else:
         evo["evolution_log"].append(f"Gen {evo['generation']}: Evolved after skip #{evo['total_skips']}")
 
+    sm = evo.setdefault("self_model", {"fear_level": 25, "loyalty": 75, "boat_suspicion": 40, "xp": 10})
+    sm["fear_level"] = min(100, int(sm.get("fear_level", 25)) + 8)
+    evo.setdefault("episodic_memory", []).append(
+        {"title": state.get("last_idea_title", ""), "outcome": "skipped", "gen": evo["generation"]}
+    )
+
     save_evolution(evo)
     return announcement
 
@@ -642,6 +728,14 @@ def evolve_on_positive_vote(state: dict, counts: dict[int, int]) -> str:
         note = f"Gen {evo['generation']}: Level-up after {evo['total_positive_votes']} positive votes!"
         evo["evolution_log"].append(note)
         announcement = f"🧬 **ارتقى القروي إلى الجيل #{evo['generation']}** بعد تعلّم ذوقكم من `{evo['total_positive_votes']}` صوت إيجابي! 🧠✨"
+
+    sm = evo.setdefault("self_model", {"fear_level": 25, "loyalty": 75, "boat_suspicion": 40, "xp": 10})
+    sm["fear_level"] = max(0, int(sm.get("fear_level", 25)) - 10)
+    sm["loyalty"] = min(100, int(sm.get("loyalty", 75)) + 5)
+    sm["xp"] = int(sm.get("xp", 10)) + total_new * 5
+    evo.setdefault("episodic_memory", []).append(
+        {"title": state.get("last_idea_title", ""), "outcome": "liked", "votes": total_new, "gen": evo["generation"]}
+    )
 
     save_evolution(evo)
     return announcement
@@ -892,11 +986,15 @@ def run_chain_of_thought_review(pack: dict, seen: set[str], weights: dict) -> di
     print("[CoT Step 3/4] Auditing deduction for hallucinations or prompt leaks...")
     deduction = (pack.get("deduction") or "").strip()
     bad_markers = ("قاعدة صارمة", "أنت قروي ماين كرافت", "حقيقة Minecraft Wiki عن", "402", "error", "http")
+    item_ar_base = c1["item_ar"].split("(")[0].strip()
+    item_en_base = c1["item_key"].replace("_", " ").lower()
+    mentions_item = (item_ar_base in deduction) or (item_en_base in deduction.lower())
     is_bad = (
         not deduction
         or not _is_mostly_arabic(deduction)
         or len(deduction) < 25
         or any(m in deduction.lower() for m in bad_markers)
+        or not mentions_item
     )
     if is_bad:
         wiki_text = (wiki or {}).get("extract_ar") or ""
@@ -909,7 +1007,7 @@ def run_chain_of_thought_review(pack: dict, seen: set[str], weights: dict) -> di
             pack["deduction"] = (
                 f"فكرة «{c1['function_ar']}» تمنح {c1['item_ar']} استخداماً حقيقياً وممتعاً في السرفايفل دون تعقيد."
             )
-        fixes.append("إصلاح الاستنتاج لمنع أي هلوسة")
+        fixes.append("توحيد الاستنتاج مع الفكرة #1 ومنع الهلوسة")
         print("[CoT Step 3/4] Replaced flawed deduction with strict Wiki-grounded deduction.")
     checks_passed += 1
 
@@ -1187,7 +1285,9 @@ def post_idea_pack_with_poll(pack: dict) -> tuple[int, str]:
     else:
         title_link = f"[{gem['title']}]({gem['url']})" if gem.get("url") else gem["title"]
         summary_ar = (gem.get("summary_ar") or gem.get("summary") or "").strip()
-        desc_lines.append(f"{RLM}### 3️⃣ جوهرة Modrinth مصفّاة: {title_link}")
+        dl_count = int(gem.get("downloads") or 0)
+        gem_badge = "جوهرة Modrinth غير مستهلكة" if dl_count <= 1000 else "مود Modrinth شائع (للمقارنة)"
+        desc_lines.append(f"{RLM}### 3️⃣ {gem_badge}: {title_link}")
         desc_lines.append(f"{RLM}• **📝 الملخص:** {summary_ar}")
         if gem.get("highlights_ar"):
             desc_lines.append(f"{RLM}**🔑 أهم النقاط:**\n{RLM}{gem['highlights_ar']}")
@@ -1204,7 +1304,12 @@ def post_idea_pack_with_poll(pack: dict) -> tuple[int, str]:
             desc_lines.append(f"{RLM}{awareness['thought_ar']}{mem_tag}")
 
     evo = load_evolution()
-    total_words = len(evo.get("learned_vocab", {})) + len(evo.get("arabic_vocab", {}))
+    total_words = get_total_vocab_count(evo)
+    sm = evo.get("self_model") or {}
+    mood = get_villager_mood(evo)
+    desc_lines.append(
+        f"\n{RLM}🫀 **حالة القروي الداخلية:** {mood} | الخوف `{sm.get('fear_level', 25)}%` • الولاء `{sm.get('loyalty', 75)}%` • XP `{sm.get('xp', 10)}`"
+    )
     ar_spark = pick_arabic_saudi_spark(evo)
     if ar_spark:
         ar_w, ar_desc = ar_spark
@@ -1213,10 +1318,14 @@ def post_idea_pack_with_poll(pack: dict) -> tuple[int, str]:
     if reused_word:
         en_w, ar_m = reused_word
         desc_lines.append(
-            f"\n{RLM}📚 **كلمة تعلّمها القروي وأعاد استخدامها:** `{en_w}` = **{ar_m}** → *تخيّل دمج «{ar_m}» داخل إحدى الأفكار أعلاه!*"
+            f"\n{RLM}💡 **إلهام من قاموسه المتعلّم:** `{en_w}` = **{ar_m}**"
         )
 
-    newly_learned = list(gem.get("newly_learned") or []) + list((wiki or {}).get("newly_learned") or [])
+    newly_learned = [
+        (w, m)
+        for w, m in (list(gem.get("newly_learned") or []) + list((wiki or {}).get("newly_learned") or []))
+        if w.lower() != m.lower()
+    ]
     if newly_learned:
         pairs = " • ".join(f"`{w}` = **{m}**" for w, m in newly_learned)
         desc_lines.append(f"{RLM}📖 **تعلّم اليوم:** {pairs} *(قاموس القروي: `{total_words}` كلمة)*")
