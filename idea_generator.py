@@ -495,7 +495,11 @@ def _enforce_evolution_bounds(evo: dict) -> dict:
         evo["arabic_vocab"] = {
             str(k).strip(): str(v).strip()
             for k, v in ar_items
-            if k and v and str(k).strip().lower() != str(v).strip().lower()
+            if k
+            and v
+            and str(k).strip().lower() != str(v).strip().lower()
+            and "." not in str(k)
+            and not any(j in f"{k} {v}" for j in AR_WIKI_JUNK_WORDS)
         }
     else:
         evo["arabic_vocab"] = {}
@@ -647,34 +651,71 @@ def learn_concept_from_wiki(title: str, raw_extract_en: str, extract_ar: str) ->
     return record
 
 
+AR_WIKI_JUNK_WORDS = (
+    "لاعب", "كرة", "ممثل", "ممثلة", "مغني", "مغنية", "سياسي", "سياسية",
+    "كيميائي", "فيزيائي", "رياضياتي", "مؤرخ", "فيلسوف", "كاتب", "روائي",
+    "شاعر", "مخرج", "ملحن", "موسيقار", "ضابط", "جنرال", "وزير", "رئيس",
+    "قرية", "مدينة", "بلدة", "مقاطعة", "بلدية", "إقليم", "ولاية", "محافظة",
+    "منطقة", "مسرح", "فيلم", "مسلسل", "ألبوم", "رواية", "صحيفة", "مجلة",
+    "شركة", "جامعة", "مدرسة", "نادي", "بطولة", "مطار", "محطة", "مهرجان",
+    "أمريكي", "أمريكية", "فرنسي", "فرنسية", "بريطاني", "بريطانية", "ألماني",
+    "ألمانية", "روسي", "روسية", "ياباني", "يابانية", "صيني", "صينية", "إيطالي",
+    "إيطالية", "إسباني", "إسبانية", "كندي", "كندية", "أسترالي", "سويدي", "بولندي",
+    "هولندي", "تركي", "برازيلي", "مكسيكي", "مجري", "نرويجي", "دنماركي", "جبل", "نهر",
+    "بحيرة", "جزيرة", "غزوة", "معركة", "سنة", "قرن", "مواليد", "وفيات",
+)
+
+
+def _is_clean_arabic_vocab(title: str, desc: str) -> bool:
+    t = (title or "").strip()
+    d = (desc or "").strip()
+    if not t or not d or len(t) > 22 or "." in t or any(ch.isdigit() for ch in t):
+        return False
+    if len(t.split()) > 2:
+        return False
+    if not _is_mostly_arabic(t) or t.lower() == d.lower():
+        return False
+    blob = f"{t} {d}"
+    if any(j in blob for j in AR_WIKI_JUNK_WORDS):
+        return False
+    return True
+
+
 def learn_arabic_or_saudi_word() -> tuple[str, str] | None:
     evo = load_evolution()
     ar_vocab = evo.setdefault("arabic_vocab", {})
 
     unseen_saudi = [(w, m) for w, m in SAUDI_DIALECT_POOL if w not in ar_vocab]
-    if unseen_saudi and random.random() < 0.55:
+    if unseen_saudi and random.random() < 0.70:
         word, meaning = random.choice(unseen_saudi)
         ar_vocab[word] = meaning
+        sm = evo.setdefault("self_model", {})
+        sm["xp"] = int(sm.get("xp", 10)) + 1
         save_evolution(evo)
         return word, meaning
 
-    try:
-        data = _get_json("https://ar.wikipedia.org/api/rest_v1/page/random/summary", timeout=12)
-        title = (data.get("title") or "").strip()
-        desc = (data.get("description") or "").strip()
-        if not desc:
-            extract = (data.get("extract") or "").strip()
-            desc = extract.split(".")[0][:85].strip() if extract else ""
-        if title and desc and len(title) <= 35 and title not in ar_vocab and _is_mostly_arabic(title):
-            ar_vocab[title] = desc[:100]
-            save_evolution(evo)
-            return title, desc[:100]
-    except Exception as exc:
-        print(f"[ArWiki] Warning: {exc}", file=sys.stderr)
+    for _ in range(3):
+        try:
+            data = _get_json("https://ar.wikipedia.org/api/rest_v1/page/random/summary", timeout=10)
+            title = (data.get("title") or "").strip()
+            desc = (data.get("description") or "").strip()
+            if not desc:
+                extract = (data.get("extract") or "").strip()
+                desc = extract.split(".")[0][:80].strip() if extract else ""
+            if _is_clean_arabic_vocab(title, desc) and title not in ar_vocab:
+                ar_vocab[title] = desc[:90]
+                sm = evo.setdefault("self_model", {})
+                sm["xp"] = int(sm.get("xp", 10)) + 1
+                save_evolution(evo)
+                return title, desc[:90]
+        except Exception as exc:
+            print(f"[ArWiki] Warning: {exc}", file=sys.stderr)
 
     if unseen_saudi:
         word, meaning = random.choice(unseen_saudi)
         ar_vocab[word] = meaning
+        sm = evo.setdefault("self_model", {})
+        sm["xp"] = int(sm.get("xp", 10)) + 1
         save_evolution(evo)
         return word, meaning
 
