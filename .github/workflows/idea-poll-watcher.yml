@@ -1,10 +1,21 @@
-name: Idea Poll Watcher (Every 5 Minutes)
+name: Idea Poll Watcher (8 Staggered Crons)
 
 on:
   schedule:
-    # Fastest interval allowed by GitHub Actions (every 5 minutes, 24/7)
-    - cron: "*/5 * * * *"
+    # 8 non-multiple intervals (all >= 5 min GitHub Actions minimum)
+    - cron: "*/7 * * * *"
+    - cron: "*/8 * * * *"
+    - cron: "*/9 * * * *"
+    - cron: "*/10 * * * *"
+    - cron: "*/11 * * * *"
+    - cron: "*/12 * * * *"
+    - cron: "*/13 * * * *"
+    - cron: "*/17 * * * *"
   workflow_dispatch:
+
+concurrency:
+  group: idea-poll-watcher
+  cancel-in-progress: false
 
 permissions:
   contents: write
