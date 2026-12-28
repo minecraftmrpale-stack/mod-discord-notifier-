@@ -1,9 +1,9 @@
-name: Idea Generator (Every 30 Minutes)
+name: Idea Generator (Every 2 Hours)
 
 on:
   schedule:
-    # Runs every 30 minutes (24/7)
-    - cron: "*/30 * * * *"
+    # Runs every 2 hours (24/7)
+    - cron: "0 */2 * * *"
   workflow_dispatch:
 
 permissions:
