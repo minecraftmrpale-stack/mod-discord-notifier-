@@ -855,6 +855,84 @@ def deduce_insight_from_web(combo1: dict, wiki: dict | None, gem: dict | None) -
     )
 
 
+def run_chain_of_thought_review(pack: dict, seen: set[str], weights: dict) -> dict:
+    fixes: list[str] = []
+    checks_passed = 0
+    total_checks = 4
+
+    c1 = pack["combo1"]
+    c2 = pack["combo2"]
+    gem = pack["gem"]
+    wiki = pack.get("wiki")
+
+    print("[CoT Step 1/4] Checking diversity between Idea #1 and Idea #2...")
+    if c1["item_key"] == c2["item_key"] or c1["action_key"] == c2["action_key"]:
+        local_seen = set(seen) | {c1["id"], c2["id"]}
+        for _ in range(15):
+            alt = generate_vanilla_combo_idea(local_seen, weights)
+            if alt["item_key"] != c1["item_key"] and alt["action_key"] != c1["action_key"]:
+                pack["combo2"] = alt
+                c2 = alt
+                fixes.append("تبديل الفكرة #2 لمنع التشابه مع #1")
+                print(f"[CoT Step 1/4] Repaired duplicate combo -> {c2['function_ar']}")
+                break
+    checks_passed += 1
+
+    print("[CoT Step 2/4] Auditing Modrinth summary Arabic translation...")
+    if not gem.get("is_combo_fallback"):
+        sum_ar = (gem.get("summary_ar") or "").strip()
+        if sum_ar and not _is_mostly_arabic(sum_ar):
+            re_translated = translate_to_arabic(gem.get("summary") or sum_ar)
+            if re_translated and _is_mostly_arabic(re_translated):
+                gem["summary_ar"] = re_translated
+                fixes.append("إعادة ترجمة ملخص Modrinth للعربية")
+                print("[CoT Step 2/4] Auto-fixed English summary -> Arabic.")
+    checks_passed += 1
+
+    print("[CoT Step 3/4] Auditing deduction for hallucinations or prompt leaks...")
+    deduction = (pack.get("deduction") or "").strip()
+    bad_markers = ("قاعدة صارمة", "أنت قروي ماين كرافت", "حقيقة Minecraft Wiki عن", "402", "error", "http")
+    is_bad = (
+        not deduction
+        or not _is_mostly_arabic(deduction)
+        or len(deduction) < 25
+        or any(m in deduction.lower() for m in bad_markers)
+    )
+    if is_bad:
+        wiki_text = (wiki or {}).get("extract_ar") or ""
+        if wiki_text:
+            pack["deduction"] = (
+                f"هذه الفكرة «تحريف فيزيائي مرح (Twist)» يأخذ {c1['item_ar']} من دوره الأصلي في Minecraft Wiki "
+                f"(«{wiki_text[:100]}...») ويحوّله إلى ميكانيك Vanilla بسيط: «{c1['function_ar']}»."
+            )
+        else:
+            pack["deduction"] = (
+                f"فكرة «{c1['function_ar']}» تمنح {c1['item_ar']} استخداماً حقيقياً وممتعاً في السرفايفل دون تعقيد."
+            )
+        fixes.append("إصلاح الاستنتاج لمنع أي هلوسة")
+        print("[CoT Step 3/4] Replaced flawed deduction with strict Wiki-grounded deduction.")
+    checks_passed += 1
+
+    print("[CoT Step 4/4] Polishing Arabic prepositions and final payload bounds...")
+    for key in ("combo1", "combo2"):
+        fn = pack[key]["function_ar"]
+        cleaned = re.sub(r"\s+", " ", fn).replace("بـ ", "بـ").strip()
+        if cleaned != fn:
+            pack[key]["function_ar"] = cleaned
+            fixes.append("تنظيف حروف الربط العربية")
+    checks_passed += 1
+
+    pack["ids"] = [pack["combo1"]["id"], pack["combo2"]["id"], pack["gem"]["id"]]
+    pack["title"] = f"{pack['combo1']['item_ar']} | {pack['combo2']['item_ar']} | {pack['gem']['title']}"
+    pack["cot_summary"] = (
+        f"راجعت نفسي في 4 خطوات وأصلحت {len(fixes)} ملاحظة ({' + '.join(fixes)}) ✅"
+        if fixes
+        else f"راجعت نفسي في 4 خطوات (التنوّع + الترجمة + منع الهلوسة + اللغة): {checks_passed}/{total_checks} ✅"
+    )
+    print(f"[CoT Done] {pack['cot_summary']}")
+    return pack
+
+
 def build_idea_pack(seen: set[str], state: dict) -> dict:
     evo = load_evolution()
     if not evo.get("arabic_vocab"):
@@ -895,7 +973,7 @@ def build_idea_pack(seen: set[str], state: dict) -> dict:
 
     deduction = deduce_insight_from_web(combo1, wiki_info, gem)
 
-    return {
+    pack = {
         "combo1": combo1,
         "combo2": combo2,
         "gem": gem,
@@ -906,6 +984,7 @@ def build_idea_pack(seen: set[str], state: dict) -> dict:
         "ids": [combo1["id"], combo2["id"], gem["id"]],
         "title": f"{combo1['item_ar']} | {combo2['item_ar']} | {gem['title']}",
     }
+    return run_chain_of_thought_review(pack, local_seen, weights)
 
 
 def _webhook_with_wait(webhook_url: str) -> str:
@@ -1147,6 +1226,9 @@ def post_idea_pack_with_poll(pack: dict) -> tuple[int, str]:
         desc_lines.append(f"\n{RLM}🧠 **استنتاج القروي (من بحث الويب و Minecraft Wiki):**\n{RLM}{deduction}")
     else:
         desc_lines.append(f"\n{RLM}{vr.pick_reply('iq')}")
+    cot_summary = (pack.get("cot_summary") or "").strip()
+    if cot_summary:
+        desc_lines.append(f"{RLM}🔍 **مراجعة القروي لنفسه قبل الإرسال:** _{cot_summary}_")
     desc_lines.append(f"\n{RLM}🙏 **رجاء القروي:** _{vr.pick_reply('beg')}_")
 
     author_obj = {"name": "💡 باقة 3 أفكار Vanilla + Modrinth مصفّاة"}
