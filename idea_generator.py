@@ -95,61 +95,61 @@ BANNED_KEYWORDS = (
 )
 
 VANILLA_ITEMS = [
-    ("door", "الباب (Door)", "عنصر موجود في كل بيت لكنه مجرد مفتاح فتح/إغلاق"),
-    ("saddle", "السرج (Saddle)", "يُستخدم للخيول فقط ومهمل أغلب وقت اللعب"),
-    ("bundle", "الحزمة (Bundle)", "فكرتها جميلة لكنها محدودة بالتخزين البسيط"),
-    ("shears", "المقص (Shears)", "يُنسى بعد قص الصوف مباشرة"),
-    ("brush", "الفرشاة (Brush)", "تُستخدم للآثار فقط ولا أحد يحملها معه"),
-    ("spyglass", "المنظار (Spyglass)", "ممتع بصرياً لكنه بلا وظيفة قتالية أو عملية"),
-    ("bell", "الجرس (Bell)", "موجود في كل قرية ولا يُستخدم إلا نادراً"),
-    ("chain", "السلسلة (Chain)", "تُستخدم للزينة فقط بدون أي فيزياء"),
-    ("fishing_rod", "صنارة الصيد (Fishing Rod)", "ميكانيك سحب رائع غير مستغل بالكامل"),
-    ("minecart", "عربة المنجم (Minecart)", "كلاسيكية لكنها بطيئة ومهملة أمام الإليترا"),
-    ("boat", "القارب (Boat)", "أيقوني في ماين كرافت ويمتلك فيزياء ممتعة"),
-    ("cauldron", "القدر (Cauldron)", "موجود في البيوت بدون تفاعلات إبداعية كافية"),
-    ("campfire", "نار المخيم (Campfire)", "تعطي دخاناً وجوّاً رهيباً يمكن استغلاله"),
-    ("lead", "الحبل (Lead)", "يربط الحيوانات فقط ويمكن تحويله لأداة فيزيائية"),
-    ("bed", "السرير (Bed)", "لا نلمسه إلا للنوم أو تفجير النذر"),
-    ("bucket", "الدلو (Bucket)", "أداة يومية بيد كل لاعب من الدقيقة الأولى"),
-    ("compass", "البوصلة (Compass)", "تشير لنقطة واحدة ويمكن جعلها أداة استكشاف"),
-    ("lodestone", "حجر المغناطيس (Lodestone)", "باهظ ومهمل رغم فكرته المغناطيسية الرهيبة"),
-    ("grindstone", "حجر الشحذ (Grindstone)", "يزيل التطويرات فقط ويمكن منحه استخداماً حياً"),
-    ("lantern", "الفانوس (Lantern)", "إضاءة جميلة يمكن ربطها بفيزياء وتفاعل ذكي"),
-    ("snowball", "كرة الثلج (Snowball)", "لا تسبب ضرراً ومهملة رغم سهولة رميها"),
-    ("clock", "الساعة (Clock)", "أحد أكثر العناصر المهملة في ماين كرافت"),
+    ("door", "الباب (Door)", False, "عنصر موجود في كل بيت لكنه مجرد مفتاح فتح/إغلاق"),
+    ("saddle", "السرج (Saddle)", False, "يُستخدم للخيول فقط ومهمل أغلب وقت اللعب"),
+    ("bundle", "الحزمة (Bundle)", True, "فكرتها جميلة لكنها محدودة بالتخزين البسيط"),
+    ("shears", "المقص (Shears)", False, "يُنسى بعد قص الصوف مباشرة"),
+    ("brush", "الفرشاة (Brush)", True, "تُستخدم للآثار فقط ولا أحد يحملها معه"),
+    ("spyglass", "المنظار (Spyglass)", False, "ممتع بصرياً لكنه بلا وظيفة قتالية أو عملية"),
+    ("bell", "الجرس (Bell)", False, "موجود في كل قرية ولا يُستخدم إلا نادراً"),
+    ("chain", "السلسلة (Chain)", True, "تُستخدم للزينة فقط بدون أي فيزياء"),
+    ("fishing_rod", "صنارة الصيد (Fishing Rod)", True, "ميكانيك سحب رائع غير مستغل بالكامل"),
+    ("minecart", "عربة المنجم (Minecart)", True, "كلاسيكية لكنها بطيئة ومهملة أمام الإليترا"),
+    ("boat", "القارب (Boat)", False, "أيقوني في ماين كرافت ويمتلك فيزياء ممتعة"),
+    ("cauldron", "القدر (Cauldron)", False, "موجود في البيوت بدون تفاعلات إبداعية كافية"),
+    ("campfire", "نار المخيم (Campfire)", True, "تعطي دخاناً وجوّاً رهيباً يمكن استغلاله"),
+    ("lead", "الحبل (Lead)", False, "يربط الحيوانات فقط ويمكن تحويله لأداة فيزيائية"),
+    ("bed", "السرير (Bed)", False, "لا نلمسه إلا للنوم أو تفجير النذر"),
+    ("bucket", "الدلو (Bucket)", False, "أداة يومية بيد كل لاعب من الدقيقة الأولى"),
+    ("compass", "البوصلة (Compass)", True, "تشير لنقطة واحدة ويمكن جعلها أداة استكشاف"),
+    ("lodestone", "حجر المغناطيس (Lodestone)", False, "باهظ ومهمل رغم فكرته المغناطيسية الرهيبة"),
+    ("grindstone", "حجر الشحذ (Grindstone)", False, "يزيل التطويرات فقط ويمكن منحه استخداماً حياً"),
+    ("lantern", "الفانوس (Lantern)", False, "إضاءة جميلة يمكن ربطها بفيزياء وتفاعل ذكي"),
+    ("snowball", "كرة الثلج (Snowball)", True, "لا تسبب ضرراً ومهملة رغم سهولة رميها"),
+    ("clock", "الساعة (Clock)", True, "أحد أكثر العناصر المهملة في ماين كرافت"),
 ]
 
 VANILLA_ACTIONS = [
-    ("push", "يدفع بقوة", "خفيف"),
-    ("pull", "يجذب نحوه", "خفيف"),
-    ("cut", "يقطع في الهواء", "خفيف"),
-    ("reflect", "يعكس ويردّ", "خفيف"),
-    ("bounce", "يرتد بفيزياء مرنة", "خفيف"),
-    ("stick", "يلتصق بالأسطح", "خفيف"),
-    ("freeze", "يجمّد مؤقتاً", "دسم"),
-    ("melt", "يذيب ويحوّل", "دسم"),
-    ("spin", "يدور بسرعة عالية", "خفيف"),
-    ("magnetize", "يمغنط ويسحب", "دسم"),
-    ("absorb", "يمتص ويخزّن", "دسم"),
-    ("launch", "يقذف لمسافة بعيدة", "خفيف"),
-    ("swing", "يتأرجح كخطّاف", "دسم"),
-    ("echo", "يرسل موجة صدى كاشفة", "دسم"),
-    ("swap", "يبدّل الأماكن فوراً", "خفيف"),
-    ("float", "يطفو ويرفع للأعلى", "خفيف"),
+    ("push", "يدفع", "تدفع", "بقوة إلى الخلف", "خفيف", ("mobs", "players", "projectiles", "drops")),
+    ("pull", "يجذب", "تجذب", "بسلاسة نحو اللاعب", "خفيف", ("mobs", "players", "drops", "small_mobs")),
+    ("cut", "يقطع", "تقطع", "في الهواء قبل أن تصيبك", "خفيف", ("projectiles", "blocks", "wind")),
+    ("reflect", "يعكس ويردّ", "تعكس وتردّ", "مباشرةً نحو مصدرها", "خفيف", ("projectiles", "explosions", "sound")),
+    ("bounce", "يجعل", "تجعل", "ترتد بفيزياء مرنة في الهواء", "خفيف", ("mobs", "players", "projectiles", "small_mobs", "drops")),
+    ("stick", "يلتصق بـ", "تلتصق بـ", "بشكل فيزيائي ثابت", "خفيف", ("blocks", "mobs", "players")),
+    ("freeze", "يجمّد", "تجمّد", "مؤقتاً لعدة ثوانٍ", "دسم", ("mobs", "liquids", "projectiles", "small_mobs")),
+    ("melt", "يذيب ويحوّل", "تذيب وتحوّل", "عند ملامستها", "دسم", ("blocks", "liquids")),
+    ("spin", "يدوّر", "تدوّر", "بسرعة عالية كالإعصار", "خفيف", ("mobs", "players", "drops", "projectiles")),
+    ("magnetize", "يمغنط ويسحب", "تمغنط وتسحب", "من مسافة بعيدة", "دسم", ("drops", "projectiles", "small_mobs")),
+    ("absorb", "يمتص ويخزّن", "تمتص وتخزّن", "لاستخدامها لاحقاً", "دسم", ("liquids", "explosions", "sound", "small_mobs", "drops")),
+    ("launch", "يقذف", "تقذف", "لمسافة بعيدة في السماء", "خفيف", ("mobs", "players", "small_mobs", "drops")),
+    ("swing", "يتعلّق ويتأرجح عبر", "تتعلّق وتتأرجح عبر", "مثل خطّاف تسلق", "دسم", ("blocks", "mobs")),
+    ("echo", "يرسل موجة صدى تكشف", "ترسل موجة صدى تكشف", "حتى من خلف الجدران", "دسم", ("mobs", "players", "sound", "small_mobs")),
+    ("swap", "يبدّل مكانك فوراً مع", "تبدّل مكانك فوراً مع", "عند التفعيل", "خفيف", ("mobs", "players", "small_mobs")),
+    ("float", "يرفع ويطفو بـ", "ترفع وتطفو بـ", "فوق الأرض ببطء", "خفيف", ("mobs", "players", "drops", "small_mobs")),
 ]
 
-VANILLA_TARGETS = [
-    ("mobs", "الوحوش والموبز القريبة"),
-    ("projectiles", "السهام والمقذوفات الطائرة"),
-    ("blocks", "البلوكات المحيطة"),
-    ("players", "اللاعبين في السيرفر (تفاعل ومقالب)"),
-    ("liquids", "الماء والحمم (Lava)"),
-    ("small_mobs", "الكائنات الصغيرة والحيوانات"),
-    ("drops", "الأدوات والموارد المرمية على الأرض"),
-    ("explosions", "الكريبر والانفجارات"),
-    ("wind", "الهواء والرياح ودفع الحركة"),
-    ("sound", "الأصوات القريبة ومواقع الكائنات"),
-]
+VANILLA_TARGETS = {
+    "mobs": "الوحوش والموبز القريبة",
+    "projectiles": "السهام والمقذوفات الطائرة",
+    "blocks": "البلوكات المحيطة",
+    "players": "اللاعبين في السيرفر",
+    "liquids": "الماء والحمم (Lava)",
+    "small_mobs": "الكائنات الصغيرة والحيوانات",
+    "drops": "الأدوات والموارد المرمية على الأرض",
+    "explosions": "موجات الكريبر والانفجارات",
+    "wind": "تيارات الهواء والرياح",
+    "sound": "الأصوات القريبة ومواقع الكائنات",
+}
 
 POLL_LABELS = {
     1: "1️⃣ الفكرة #1 (توليد Vanilla)",
@@ -560,14 +560,22 @@ def _weighted_choice(entries: list[tuple], weights_map: dict[str, int]):
     return random.choices(entries, weights=weights, k=1)[0]
 
 
+def _compose_arabic_idea(item_ar: str, is_fem: bool, verb_m: str, verb_f: str, suffix: str, tgt_ar: str) -> str:
+    verb = verb_f if is_fem else verb_m
+    if verb.endswith("بـ"):
+        return f"{item_ar} {verb}{tgt_ar} {suffix}"
+    return f"{item_ar} {verb} {tgt_ar} {suffix}"
+
+
 def generate_vanilla_combo_idea(seen: set[str], weights: dict) -> dict:
     item_w = weights.get("items") or {}
     act_w = weights.get("actions") or {}
 
-    for _ in range(40):
-        item_key, item_ar, why_vanilla = _weighted_choice(VANILLA_ITEMS, item_w)
-        act_key, act_ar, weight_tag = _weighted_choice(VANILLA_ACTIONS, act_w)
-        tgt_key, tgt_ar = random.choice(VANILLA_TARGETS)
+    for _ in range(50):
+        item_key, item_ar, is_fem, why_vanilla = _weighted_choice(VANILLA_ITEMS, item_w)
+        act_key, verb_m, verb_f, suffix, weight_tag, compat_targets = _weighted_choice(VANILLA_ACTIONS, act_w)
+        tgt_key = random.choice(compat_targets)
+        tgt_ar = VANILLA_TARGETS[tgt_key]
         combo_id = f"combo:{item_key}:{act_key}:{tgt_key}"
         if combo_id not in seen:
             return {
@@ -575,20 +583,21 @@ def generate_vanilla_combo_idea(seen: set[str], weights: dict) -> dict:
                 "item_key": item_key,
                 "action_key": act_key,
                 "item_ar": item_ar,
-                "function_ar": f"{item_ar} {act_ar} {tgt_ar}",
+                "function_ar": _compose_arabic_idea(item_ar, is_fem, verb_m, verb_f, suffix, tgt_ar),
                 "why_vanilla": why_vanilla,
                 "scope": weight_tag,
             }
 
-    item_key, item_ar, why_vanilla = random.choice(VANILLA_ITEMS)
-    act_key, act_ar, weight_tag = random.choice(VANILLA_ACTIONS)
-    tgt_key, tgt_ar = random.choice(VANILLA_TARGETS)
+    item_key, item_ar, is_fem, why_vanilla = random.choice(VANILLA_ITEMS)
+    act_key, verb_m, verb_f, suffix, weight_tag, compat_targets = random.choice(VANILLA_ACTIONS)
+    tgt_key = random.choice(compat_targets)
+    tgt_ar = VANILLA_TARGETS[tgt_key]
     return {
         "id": f"combo:{item_key}:{act_key}:{tgt_key}:{int(time.time())}",
         "item_key": item_key,
         "action_key": act_key,
         "item_ar": item_ar,
-        "function_ar": f"{item_ar} {act_ar} {tgt_ar}",
+        "function_ar": _compose_arabic_idea(item_ar, is_fem, verb_m, verb_f, suffix, tgt_ar),
         "why_vanilla": why_vanilla,
         "scope": weight_tag,
     }
@@ -645,6 +654,41 @@ def fetch_minecraft_wiki_info(item_key: str) -> dict | None:
     return None
 
 
+def deduce_insight_from_web(combo1: dict, wiki: dict | None, gem: dict | None) -> str:
+    wiki_text = (wiki or {}).get("extract_ar") or ""
+    gem_title = (gem or {}).get("title") or ""
+    gem_sum = (gem or {}).get("summary_ar") or ""
+
+    prompt = (
+        "أنت قروي ماين كرافت ذكي ومحلّل مودات. "
+        f"بناءً على بحثك في Minecraft Wiki عن ({combo1['item_ar']}): «{wiki_text}»، "
+        f"وعلى فكرة المود: «{combo1['function_ar']}»، "
+        f"وعلى مود Modrinth: «{gem_title} — {gem_sum}»، "
+        "اكتب استنتاجاً ذكياً وعملياً في جملتين عربيتين فصيحتين فقط (بدون مقدمات أو نقاط) "
+        "تشرح فيه لماذا هذه الفكرة ممتعة للاعبين وكيف ننفذها بأسلوب Vanilla بسيط وغير مستهلك."
+    )
+    try:
+        url = "https://text.pollinations.ai/" + urllib.parse.quote(prompt[:900])
+        req = urllib.request.Request(url, headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=18) as resp:
+            out = resp.read().decode("utf-8", "replace").strip()
+        out = re.sub(r"\s+", " ", out).strip()
+        if out and _is_mostly_arabic(out) and len(out) >= 25:
+            return out[:420]
+    except Exception as exc:
+        print(f"[Reasoning] Pollinations fallback: {exc}", file=sys.stderr)
+
+    if wiki_text:
+        return (
+            f"بما أن Minecraft Wiki يصف {combo1['item_ar']} بأنه عنصر بسيط ({wiki_text[:110]}...)، "
+            f"فإن تطويره ليصبح «{combo1['function_ar']}» يمنحه استخداماً حقيقياً طوال السرفايفل دون تعقيد أو كسر لطابع Vanilla."
+        )
+    return (
+        f"فكرة «{combo1['function_ar']}» تحلّ مشكلة إهمال {combo1['item_ar']} داخل اللعبة "
+        f"وتقدّم ميكانيكاً واضحاً من أول ثانية يصلح للعب وللـ Shorts."
+    )
+
+
 def build_idea_pack(seen: set[str], state: dict) -> dict:
     evo = load_evolution()
     weights = {"items": evo.get("item_weights") or {}, "actions": evo.get("action_weights") or {}}
@@ -680,11 +724,14 @@ def build_idea_pack(seen: set[str], state: dict) -> dict:
         )
         icon_url = f"https://image.pollinations.ai/prompt/{prompt}?width=512&height=512&nologo=true"
 
+    deduction = deduce_insight_from_web(combo1, wiki_info, gem)
+
     return {
         "combo1": combo1,
         "combo2": combo2,
         "gem": gem,
         "wiki": wiki_info,
+        "deduction": deduction,
         "icon_url": icon_url,
         "banner_url": banner_url,
         "ids": [combo1["id"], combo2["id"], gem["id"]],
@@ -916,7 +963,11 @@ def post_idea_pack_with_poll(pack: dict) -> tuple[int, str]:
         pairs = " • ".join(f"`{w}` = **{m}**" for w, m in newly_learned)
         desc_lines.append(f"📖 **تعلّم اليوم:** {pairs} *(قاموس القروي: `{len(evo.get('learned_vocab', {}))}` كلمة)*")
 
-    desc_lines.append(f"\n{vr.pick_reply('iq')}")
+    deduction = (pack.get("deduction") or "").strip()
+    if deduction:
+        desc_lines.append(f"\n🧠 **استنتاج القروي (من بحث الويب و Minecraft Wiki):**\n{deduction}")
+    else:
+        desc_lines.append(f"\n{vr.pick_reply('iq')}")
     desc_lines.append(f"\n🙏 **رجاء القروي:** _{vr.pick_reply('beg')}_")
 
     author_obj = {"name": "💡 باقة 3 أفكار Vanilla + Modrinth مصفّاة"}
