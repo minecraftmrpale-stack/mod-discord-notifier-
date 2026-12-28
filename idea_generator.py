@@ -552,6 +552,8 @@ def run_check_votes(state: dict, seen: set[str]) -> bool:
         print(f"[PollCheck] Skip vote detected ({counts.get(6)}) — deleting & posting a new idea.")
         delete_webhook_message(last_msg_id)
         post_skip_notice()
+        print("[SkipDelay] Waiting 10 seconds before sending the new idea...")
+        time.sleep(10)
         idea = pick_idea(seen)
         status, new_msg_id = post_idea_with_poll(idea)
         if status in (200, 204):
