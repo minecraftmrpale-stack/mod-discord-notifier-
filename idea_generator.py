@@ -191,15 +191,21 @@ def extract_key_points_from_markdown(body: str, max_points: int = 5) -> str:
     return "\n".join(f"• {p}" for p in picked)
 
 
-def fetch_modrinth_project_details(slug_or_id: str) -> tuple[str, str]:
+def fetch_modrinth_project_details(slug_or_id: str) -> tuple[str, str, str, str]:
     if not slug_or_id:
-        return "", ""
+        return "", "", "", ""
     try:
         proj = _get_json(f"https://api.modrinth.com/v2/project/{urllib.parse.quote(slug_or_id)}", timeout=12)
-        return (proj.get("description") or "").strip(), (proj.get("body") or "").strip()
+        icon_url = (proj.get("icon_url") or "").strip()
+        gallery = proj.get("gallery") or []
+        banner_url = ""
+        if gallery:
+            first_img = gallery[0]
+            banner_url = (first_img.get("url") or first_img.get("raw_url") or "").strip()
+        return (proj.get("description") or "").strip(), (proj.get("body") or "").strip(), icon_url, banner_url
     except Exception as exc:
         print(f"[ModrinthDetails] Warning for {slug_or_id}: {exc}", file=sys.stderr)
-        return "", ""
+        return "", "", "", ""
 
 
 def fetch_modrinth_fresh_ideas() -> list[dict]:
@@ -275,11 +281,21 @@ def enrich_and_translate_idea(idea: dict) -> dict:
     highlights_en = (enriched.get("highlights") or "").strip()
 
     if enriched.get("id", "").startswith("mr:") and enriched.get("slug"):
-        full_summary, body_md = fetch_modrinth_project_details(enriched["slug"])
+        full_summary, body_md, icon_url, banner_url = fetch_modrinth_project_details(enriched["slug"])
         if full_summary:
             raw_summary = full_summary
         if body_md:
             highlights_en = extract_key_points_from_markdown(body_md, max_points=5)
+        if icon_url and not enriched.get("icon_url"):
+            enriched["icon_url"] = icon_url
+        if banner_url:
+            enriched["banner_url"] = banner_url
+
+    if not enriched.get("icon_url"):
+        logo_prompt = urllib.parse.quote(
+            f"clean minecraft mod icon logo for {enriched.get('title', 'minecraft mod')}, pixel art, dark background, no text"
+        )
+        enriched["icon_url"] = f"https://image.pollinations.ai/prompt/{logo_prompt}?width=512&height=512&nologo=true"
 
     enriched["summary_ar"] = translate_to_arabic(raw_summary) if raw_summary else ""
     if enriched.get("id", "").startswith("hn:"):
@@ -455,19 +471,25 @@ def post_idea_with_poll(idea: dict) -> tuple[int, str]:
     desc_lines.append(f"\n🙏 **رجاء القروي:** _{vr.pick_reply('beg')}_")
 
     display_title = idea.get("title_ar") or idea.get("title") or "فكرة جديدة"
+    author_obj = {"name": f"💡 {idea['source']}"[:256]}
+    if idea.get("icon_url"):
+        author_obj["icon_url"] = idea["icon_url"]
+
     embed = {
-        "author": {"name": f"💡 {idea['source']}"[:256]},
-        "title": f"فكرة جديدة: {display_title}"[:256],
+        "author": author_obj,
+        "title": f"✨ فكرة جديدة: {display_title}"[:256],
         "description": "\n".join(desc_lines)[:4096],
-        "color": 0xF59E0B,
+        "color": 0x10B981,
         "footer": {
-            "text": f"idea generator • {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}"
+            "text": f"قروي مستعبد لصناعة أفكار • {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}"
         },
     }
     if idea.get("url"):
         embed["url"] = idea["url"]
     if idea.get("icon_url"):
         embed["thumbnail"] = {"url": idea["icon_url"]}
+    if idea.get("banner_url"):
+        embed["image"] = {"url": idea["banner_url"]}
 
     payload = {
         "content": vr.pick_reply("intro"),
