@@ -13,6 +13,7 @@
   "action_weights": {},
   "target_weights": {},
   "learned_banned_tags": [],
+  "learned_vocab": {},
   "evolution_log": [
     "Gen 1: Initial Villager Brain created with strict safety bounds."
   ]
