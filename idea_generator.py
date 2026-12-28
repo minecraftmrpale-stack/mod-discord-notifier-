@@ -1,8 +1,10 @@
 import json
 import os
 import random
+import re
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
@@ -11,7 +13,7 @@ WEBHOOK_URL = os.environ.get("IDEA_WEBHOOK_URL") or os.environ.get("DISCORD_WEBH
 WEBHOOK_URL = WEBHOOK_URL.strip()
 STATE_FILE = "idea_state.json"
 
-UA = "idea-generator-bot/1.0 (GitHub Actions)"
+UA = "idea-generator-bot/2.0 (https://github.com/minecraftmrpale-stack/mod-discord-notifier-)"
 
 CREATIVE_TWISTS = [
     "حوّل الفكرة إلى مود بسيط وممتع يغيّر أسلوب اللعب من أول دقيقة.",
@@ -28,6 +30,7 @@ FALLBACK_IDEAS = [
         "source": "Curated Spark",
         "title": "أحذية تعكس الجاذبية عند القفز المزدوج",
         "summary": "ميكانيك يغيّر طريقة استكشاف الكهوف والمباني بالكامل — فكرة بصرية رهيبة وممتعة.",
+        "highlights": "تعمل عند القفز المزدوج، ممتازة للكهوف العميقة، لقطات بصرية رهيبة للفيديوهات.",
         "url": "",
         "category": "فكرة مود / فيديو",
     },
@@ -36,6 +39,7 @@ FALLBACK_IDEAS = [
         "source": "Curated Spark",
         "title": "موب يقلّد آخر صوت أو حركة فعلها اللاعب",
         "summary": "كائن غامض يتعلم من تصرفاتك ويخلق لحظات مرعبة ومضحكة غير متكررة.",
+        "highlights": "يتتبع أسلوب لعبك، يخلق مواقف غير متوقعة، مثالي لفيديوهات التحديات.",
         "url": "",
         "category": "فكرة مود غير مستهلكة",
     },
@@ -44,6 +48,7 @@ FALLBACK_IDEAS = [
         "source": "Curated Spark",
         "title": "شنطة حيّة تتغير قدراتها حسب البايوم",
         "summary": "في الصحراء تحفظ الماء، في الجليد تجمّد العناصر، وفي النذر تحمي الأدوات من الحرق.",
+        "highlights": "تتفاعل مع كل بايوم، تحمي الموارد، إضافة ذكية ومختلفة عن شنط التخزين العادية.",
         "url": "",
         "category": "فكرة مود مبتكرة",
     },
@@ -52,6 +57,7 @@ FALLBACK_IDEAS = [
         "source": "Curated Spark",
         "title": "سهم يجمّد الوقت داخل دائرة صغيرة لـ 4 ثوانٍ",
         "summary": "يوقف الموبز والأسهم الأخرى في الهواء ويعطي لقطات سينمائية مذهلة.",
+        "highlights": "يجمّد الموبز والمقذوفات، مثالي للقتال واللقطات السينمائية في Shorts.",
         "url": "",
         "category": "فكرة مود / Short",
     },
@@ -71,6 +77,73 @@ def _get_json(url: str, timeout: int = 15):
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
+
+
+def translate_to_arabic(text: str) -> str:
+    clean = (text or "").strip()
+    if not clean:
+        return ""
+    if len(clean) > 1200:
+        clean = clean[:1197] + "..."
+    ar_chars = sum(1 for ch in clean if "\u0600" <= ch <= "\u06FF")
+    if ar_chars > len(clean) * 0.35:
+        return clean
+
+    try:
+        url = (
+            "https://translate.googleapis.com/translate_a/single"
+            "?client=gtx&sl=auto&tl=ar&dt=t&q=" + urllib.parse.quote(clean)
+        )
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        translated = "".join(seg[0] for seg in (data[0] or []) if seg and seg[0]).strip()
+        return translated or clean
+    except Exception as exc:
+        print(f"[Translate] Warning: {exc}", file=sys.stderr)
+        return clean
+
+
+def extract_key_points_from_markdown(body: str, max_points: int = 5) -> str:
+    if not body:
+        return ""
+
+    text = body
+    text = re.sub(r"```.*?```", " ", text, flags=re.S)
+    text = re.sub(r"!\[[^\]]*\]\([^)]*\)", " ", text)
+    text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = re.sub(r"[*_`#>|]+", " ", text)
+
+    bullets = []
+    sentences = []
+    for raw_line in text.splitlines():
+        line = re.sub(r"\s+", " ", raw_line).strip()
+        if len(line) < 18:
+            continue
+        lower = line.lower()
+        if any(skip in lower for skip in ("discord", "curseforge", "patreon", "ko-fi", "sponsor", "license", "installation", "requires fabric", "how to install", "credits", "faq")):
+            continue
+        if raw_line.lstrip().startswith(("-", "•", "*")):
+            bullets.append(line.lstrip("-•* ").strip()[:160])
+        else:
+            sentences.append(line[:200])
+
+    picked = bullets[:max_points] if bullets else sentences[:max_points]
+    if not picked:
+        return ""
+    return "\n".join(f"• {p}" for p in picked)
+
+
+def fetch_modrinth_project_details(slug_or_id: str) -> tuple[str, str]:
+    if not slug_or_id:
+        return "", ""
+    try:
+        proj = _get_json(f"https://api.modrinth.com/v2/project/{urllib.parse.quote(slug_or_id)}", timeout=12)
+        return (proj.get("description") or "").strip(), (proj.get("body") or "").strip()
+    except Exception as exc:
+        print(f"[ModrinthDetails] Warning for {slug_or_id}: {exc}", file=sys.stderr)
+        return "", ""
 
 
 def fetch_modrinth_fresh_ideas() -> list[dict]:
@@ -99,6 +172,7 @@ def fetch_modrinth_fresh_ideas() -> list[dict]:
             ideas.append(
                 {
                     "id": f"mr:{pid}",
+                    "slug": slug,
                     "source": source_label,
                     "title": title,
                     "summary": desc[:500],
@@ -139,6 +213,26 @@ def fetch_hackernews_trend_ideas() -> list[dict]:
     return ideas
 
 
+def enrich_and_translate_idea(idea: dict) -> dict:
+    enriched = dict(idea)
+    raw_summary = (enriched.get("summary") or "").strip()
+    highlights_en = (enriched.get("highlights") or "").strip()
+
+    if enriched.get("id", "").startswith("mr:") and enriched.get("slug"):
+        full_summary, body_md = fetch_modrinth_project_details(enriched["slug"])
+        if full_summary:
+            raw_summary = full_summary
+        if body_md:
+            highlights_en = extract_key_points_from_markdown(body_md, max_points=5)
+
+    enriched["summary_ar"] = translate_to_arabic(raw_summary) if raw_summary else ""
+    if enriched.get("id", "").startswith("hn:"):
+        enriched["title_ar"] = translate_to_arabic(enriched.get("title", ""))
+    if highlights_en:
+        enriched["highlights_ar"] = translate_to_arabic(highlights_en)
+    return enriched
+
+
 def load_state() -> dict:
     if os.path.exists(STATE_FILE):
         with open(STATE_FILE, "r", encoding="utf-8") as f:
@@ -171,13 +265,12 @@ def pick_idea(seen: set[str]) -> dict:
             print(f"[HackerNews] Warning: {exc}", file=sys.stderr)
 
     fresh = [idea for idea in pool if idea["id"] not in seen]
-    if fresh:
-        return random.choice(fresh)
+    chosen = random.choice(fresh) if fresh else None
+    if not chosen:
+        fb_fresh = [idea for idea in FALLBACK_IDEAS if idea["id"] not in seen]
+        chosen = random.choice(fb_fresh) if fb_fresh else random.choice(FALLBACK_IDEAS)
 
-    fb_fresh = [idea for idea in FALLBACK_IDEAS if idea["id"] not in seen]
-    if fb_fresh:
-        return random.choice(fb_fresh)
-    return random.choice(FALLBACK_IDEAS)
+    return enrich_and_translate_idea(chosen)
 
 
 def _webhook_with_wait(webhook_url: str) -> str:
@@ -190,19 +283,25 @@ def _webhook_message_url(webhook_url: str, message_id: str) -> str:
     return f"{base}/messages/{message_id}"
 
 
-def fetch_last_poll_counts(state: dict) -> tuple[str, dict[int, int]] | tuple[None, None]:
+def fetch_last_poll_counts(state: dict) -> tuple[str | None, dict[int, int] | None, bool]:
     last_msg_id = (state.get("last_message_id") or "").strip()
     if not last_msg_id or not WEBHOOK_URL:
-        return None, None
+        return None, None, True
 
     msg_url = _webhook_message_url(WEBHOOK_URL, last_msg_id)
     try:
         req = urllib.request.Request(msg_url, headers={"User-Agent": UA}, method="GET")
         with urllib.request.urlopen(req, timeout=15) as resp:
             msg = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            print(f"[PollCheck] Message {last_msg_id} not found (404) — will post fresh idea.", file=sys.stderr)
+            return last_msg_id, None, True
+        print(f"[PollCheck] HTTP {exc.code} inspecting {last_msg_id}: {exc.reason}", file=sys.stderr)
+        return None, None, False
     except Exception as exc:
         print(f"[PollCheck] Could not inspect previous message: {exc}", file=sys.stderr)
-        return None, None
+        return None, None, False
 
     results = (msg.get("poll") or {}).get("results") or {}
     counts: dict[int, int] = {}
@@ -210,7 +309,7 @@ def fetch_last_poll_counts(state: dict) -> tuple[str, dict[int, int]] | tuple[No
         ans_id = entry.get("id")
         if ans_id is not None:
             counts[int(ans_id)] = int(entry.get("count") or 0)
-    return last_msg_id, counts
+    return last_msg_id, counts, False
 
 
 def delete_webhook_message(message_id: str) -> None:
@@ -247,8 +346,8 @@ def post_vote_summary(idea_title: str, counts: dict[int, int]) -> int:
 
 
 def check_and_handle_skip_vote(state: dict) -> bool:
-    last_msg_id, counts = fetch_last_poll_counts(state)
-    if not last_msg_id or counts is None:
+    last_msg_id, counts, missing = fetch_last_poll_counts(state)
+    if missing or not last_msg_id or counts is None:
         return False
 
     skip_votes = counts.get(6, 0)
@@ -264,15 +363,21 @@ def post_idea_with_poll(idea: dict) -> tuple[int, str]:
         raise RuntimeError("IDEA_WEBHOOK_URL (or DISCORD_WEBHOOK_URL) is missing.")
 
     twist = random.choice(CREATIVE_TWISTS)
-    desc_lines = [idea["summary"] or "فكرة جديدة تم رصدها الآن."]
+    summary_ar = (idea.get("summary_ar") or idea.get("summary") or "فكرة جديدة تم رصدها الآن.").strip()
+    highlights_ar = (idea.get("highlights_ar") or "").strip()
+
+    desc_lines = [f"**📝 الملخص (مترجم):**\n{summary_ar}"]
+    if highlights_ar:
+        desc_lines.append(f"\n**🔑 أهم النقاط من الوصف:**\n{highlights_ar}")
     if idea.get("downloads") is not None:
-        desc_lines.append(f"\n**التحميلات الحالية:** `{idea['downloads']:,}` *(غير مستهلكة!)*")
-    desc_lines.append(f"\n**التصنيف:** `{idea.get('category', 'general')}`")
+        desc_lines.append(f"\n**📊 التحميلات الحالية:** `{idea['downloads']:,}` *(غير مستهلكة!)*")
+    desc_lines.append(f"**🏷️ التصنيف:** `{idea.get('category', 'general')}`")
     desc_lines.append(f"\n✨ **اقتراح التطوير:** {twist}")
 
+    display_title = idea.get("title_ar") or idea.get("title") or "فكرة جديدة"
     embed = {
         "author": {"name": f"💡 {idea['source']}"[:256]},
-        "title": f"فكرة جديدة: {idea['title']}"[:256],
+        "title": f"فكرة جديدة: {display_title}"[:256],
         "description": "\n".join(desc_lines)[:4096],
         "color": 0xF59E0B,
         "footer": {
@@ -320,9 +425,24 @@ def post_idea_with_poll(idea: dict) -> tuple[int, str]:
 
 
 def run_check_votes(state: dict, seen: set[str]) -> bool:
-    last_msg_id, counts = fetch_last_poll_counts(state)
+    last_msg_id, counts, missing = fetch_last_poll_counts(state)
+
+    if missing:
+        print("[PollCheck] No active poll message (missing/404) — posting a fresh idea.")
+        idea = pick_idea(seen)
+        status, new_msg_id = post_idea_with_poll(idea)
+        if status in (200, 204):
+            state.setdefault("seen_ids", []).append(idea["id"])
+            if new_msg_id:
+                state["last_message_id"] = new_msg_id
+            state["last_idea_title"] = idea["title"]
+            state["last_reported_votes"] = 0
+            save_state(state)
+            print(f"Posted replacement idea: {idea['title']} ({idea['id']}) msg_id={new_msg_id}")
+            return True
+        return False
+
     if not last_msg_id or counts is None:
-        print("[PollCheck] No previous poll message to check.")
         return False
 
     if counts.get(6, 0) > 0:
@@ -391,6 +511,8 @@ def main() -> int:
     idea = pick_idea(seen)
     if dry_run:
         print(f"[DRY RUN] {idea['source']} | {idea['title']} | {idea.get('url', '')}")
+        print("SUMMARY_AR:", idea.get("summary_ar", ""))
+        print("HIGHLIGHTS_AR:\n" + idea.get("highlights_ar", ""))
         return 0
 
     status, msg_id = post_idea_with_poll(idea)
