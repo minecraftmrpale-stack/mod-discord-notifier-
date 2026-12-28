@@ -72,6 +72,51 @@ POLL_LABELS = {
     6: "⏭️ مرّر — أريد فكرة أخرى",
 }
 
+VILLAGER_INTROS = [
+    "هِرْم... تعبت وأنا أقلّب بالإنترنت عشان أجيب لك هذه الفكرة! ☕",
+    "هممم! لقيت فكرة جديدة في سوق القرية، شوف إذا تستاهل إيميرالد! 💎",
+    "أهلاً يا زعيم! القروي التعبان رجعلك بصفقة أفكار جديدة 😄",
+    "هِرْم! صحيت من النوم مخصوص عشان أصيد لك هذه الفكرة غير المستهلكة!",
+    "يا شباب `#idea`! جبت لكم شيء طازج قبل ما يكتشفه باقي القرويين 👀",
+    "بدون AI وبدون كسل — قروي أصلي جابلك هذه الفكرة من الميدان! ⛏️",
+]
+
+VILLAGER_SKIP_REPLIES = [
+    "هااااه... ما عجبتك؟ 😢 حاضر، رميتها في البركان وجبتلك غيرها!",
+    "هِرْم! طلباتك أوامر يا زعيم — تخطّيت القديمة ولقيت لك صفقة جديدة!",
+    "طيب طيب لا تعصّب! 😅 القروي اشتغل زيادة وجابلك فكرة جديدة تماماً:",
+    "أوف، حذفتها بسرعة قبل ما يشوفها أحد! وهذه وحدة أحلى:",
+]
+
+VILLAGER_VOTE_REACTIONS = {
+    1: [
+        "هِرْم!! 🔥 ذوقك أسطوري — هذه الفكرة تستاهل 64 إيميرالد!",
+        "🔥 نار يا حبيبي نار! القروي فخور باختياركم!",
+    ],
+    2: [
+        "💎 كنت أعرف إنها جوهرة مخفية ومش مستهلكة!",
+        "هممم... 💎 اختيار ذكي جداً!",
+    ],
+    3: [
+        "🎥 صوّر الفيديو بسرعة قبل ما يسرقها يوتيوبر ثاني!",
+        "🎥 خلاص حضّر المونتاج — هذه محتوى قوي!",
+    ],
+    4: [
+        "🎮 يلا افتح ماين كرافت وجرّبها، وأنا أنتظرك في القرية!",
+        "🎮 حمّستني أجربها بنفسي... لو كان عندي يدين! 😂",
+    ],
+    5: [
+        "🛠️ تمام! أضف لمستك عليها وتطلع تحفة فنية.",
+        "🛠️ القروي يحترم النقد البنّاء — بالتوفيق في التطوير!",
+    ],
+}
+
+VILLAGER_OUTROS = [
+    "صوّت تحت يا بطل قبل ما أرجع أبيع كتب بأسعار خيالية 📚",
+    "هِرْم... لا تنسَ تصوّت، رأيك هو اللي يحدد الصفقة الجاية!",
+    "لو عندك تعديل أو فكرة أجنّ، اكتبها هنا في الشات! 💬",
+]
+
 
 def _get_json(url: str, timeout: int = 15):
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/json"})
@@ -328,7 +373,11 @@ def post_vote_summary(idea_title: str, counts: dict[int, int]) -> int:
     if total == 0:
         return 0
     top_id = max(positive, key=lambda k: positive[k])
-    lines = [f"📊 **تحديث التصويت على فكرة:** {idea_title or 'آخر فكرة'}"]
+    reaction = random.choice(VILLAGER_VOTE_REACTIONS.get(top_id, ["هِرْم! شكراً على التصويت!"]))
+    lines = [
+        f"🧑‍🌾 {reaction}",
+        f"\n📊 **تحديث التصويت على:** {idea_title or 'آخر فكرة'}",
+    ]
     for k, v in sorted(positive.items(), key=lambda x: -x[1]):
         lines.append(f"- {POLL_LABELS.get(k, str(k))}: **{v}**")
     lines.append(f"\n🏆 **الأكثر تصويتاً الآن:** {POLL_LABELS.get(top_id, '')}")
@@ -343,6 +392,22 @@ def post_vote_summary(idea_title: str, counts: dict[int, int]) -> int:
     )
     with urllib.request.urlopen(req, timeout=20) as resp:
         return resp.status
+
+
+def post_skip_notice() -> None:
+    try:
+        payload = {"content": random.choice(VILLAGER_SKIP_REPLIES)}
+        data = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            WEBHOOK_URL,
+            data=data,
+            headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=15):
+            pass
+    except Exception as exc:
+        print(f"[SkipNotice] Warning: {exc}", file=sys.stderr)
 
 
 def check_and_handle_skip_vote(state: dict) -> bool:
@@ -373,6 +438,7 @@ def post_idea_with_poll(idea: dict) -> tuple[int, str]:
         desc_lines.append(f"\n**📊 التحميلات الحالية:** `{idea['downloads']:,}` *(غير مستهلكة!)*")
     desc_lines.append(f"**🏷️ التصنيف:** `{idea.get('category', 'general')}`")
     desc_lines.append(f"\n✨ **اقتراح التطوير:** {twist}")
+    desc_lines.append(f"_{random.choice(VILLAGER_OUTROS)}_")
 
     display_title = idea.get("title_ar") or idea.get("title") or "فكرة جديدة"
     embed = {
@@ -390,9 +456,10 @@ def post_idea_with_poll(idea: dict) -> tuple[int, str]:
         embed["thumbnail"] = {"url": idea["icon_url"]}
 
     payload = {
+        "content": random.choice(VILLAGER_INTROS),
         "embeds": [embed],
         "poll": {
-            "question": {"text": "ما رأيك في هذه الفكرة؟ اضغط للتصويت!"},
+            "question": {"text": "هِرْم... ما رأيك في الصفقة؟ اضغط للتصويت!"},
             "answers": [
                 {"poll_media": {"text": "فكرة نارية — اصنعها!", "emoji": {"name": "🔥"}}},
                 {"poll_media": {"text": "مبتكرة وغير مستهلكة", "emoji": {"name": "💎"}}},
@@ -448,6 +515,7 @@ def run_check_votes(state: dict, seen: set[str]) -> bool:
     if counts.get(6, 0) > 0:
         print(f"[PollCheck] Skip vote detected ({counts.get(6)}) — deleting & posting a new idea.")
         delete_webhook_message(last_msg_id)
+        post_skip_notice()
         idea = pick_idea(seen)
         status, new_msg_id = post_idea_with_poll(idea)
         if status in (200, 204):
