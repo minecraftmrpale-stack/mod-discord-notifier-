@@ -154,8 +154,61 @@ form.addEventListener('submit', (e) => {
 """
 
 
+DISCORD_BOT_TOKEN = os.environ.get("DISCORD_BOT_TOKEN", "").strip()
+DISCORD_CHANNEL_ID = os.environ.get("DISCORD_CHANNEL_ID", "").strip()
+MENTION_RE = re.compile(r"^\s*@(?:villager|قروي(?:\s+مستعبد(?:\s+لصناع[ةت]\s+افكار)?)?)\b[:,،\s]*", re.IGNORECASE)
+
+
+def strip_villager_mention(text: str) -> tuple[bool, str]:
+    raw = (text or "").strip()
+    m = MENTION_RE.match(raw)
+    if m:
+        return True, raw[m.end() :].strip()
+    if "@villager" in raw.lower() or "@قروي" in raw:
+        cleaned = re.sub(r"@(?:villager|قروي(?:\s+مستعبد)?)", "", raw, flags=re.IGNORECASE).strip()
+        return True, cleaned
+    return False, raw
+
+
+def poll_discord_mentions(state: dict) -> None:
+    if not DISCORD_BOT_TOKEN or not DISCORD_CHANNEL_ID:
+        return
+    url = f"https://discord.com/api/v10/channels/{DISCORD_CHANNEL_ID}/messages?limit=5"
+    req = ig.urllib.request.Request(
+        url,
+        headers={
+            "Authorization": f"Bot {DISCORD_BOT_TOKEN}",
+            "User-Agent": ig.UA,
+        },
+    )
+    try:
+        with ig.urllib.request.urlopen(req, timeout=15) as resp:
+            messages = json.loads(resp.read().decode("utf-8"))
+    except Exception as exc:
+        print(f"[DiscordChat] Poll warning: {exc}", flush=True)
+        return
+
+    last_seen = str(state.get("last_chat_msg_id") or "")
+    for m in reversed(messages):
+        mid = str(m.get("id") or "")
+        if not mid or (last_seen and mid <= last_seen):
+            continue
+        author = m.get("author") or {}
+        if author.get("bot"):
+            continue
+        content = (m.get("content") or "").strip()
+        mentioned, cleaned = strip_villager_mention(content)
+        if mentioned:
+            reply_obj = generate_chat_reply(cleaned or "أهلاً")
+            ig.post_simple_message(f"<@{author.get('id', '')}> {reply_obj['reply']}")
+            print(f"[DiscordChat] Replied to @{author.get('username')} ({mid})", flush=True)
+        state["last_chat_msg_id"] = mid
+        ig.save_state(state)
+
+
 def generate_chat_reply(user_text: str) -> dict:
-    msg = (user_text or "").strip()
+    _, stripped = strip_villager_mention(user_text)
+    msg = stripped or (user_text or "").strip()
     low = msg.lower()
     evo = ig.load_evolution()
     sm = evo.get("self_model") or {}
@@ -319,6 +372,7 @@ def bot_loop():
     while True:
         try:
             STATUS["checks"] += 1
+            poll_discord_mentions(state)
             updated = ig.run_check_votes(state, seen)
             if updated:
                 seen = set(state.get("seen_ids", []))
