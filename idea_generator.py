@@ -362,6 +362,7 @@ def load_evolution() -> dict:
         "learned_banned_tags": [],
         "learned_vocab": {},
         "arabic_vocab": {},
+        "concept_memory": {},
         "evolution_log": ["Gen 1: Initial Villager Brain."],
     }
     if os.path.exists(EVOLUTION_FILE):
@@ -414,8 +415,80 @@ def _enforce_evolution_bounds(evo: dict) -> dict:
         evo["arabic_vocab"] = {str(k).strip(): str(v).strip() for k, v in ar_items if k and v}
     else:
         evo["arabic_vocab"] = {}
+    raw_mem = evo.get("concept_memory") or {}
+    if isinstance(raw_mem, dict):
+        mem_items = list(raw_mem.items())[-500:]
+        evo["concept_memory"] = {str(k).strip().lower(): v for k, v in mem_items if k and isinstance(v, dict)}
+    else:
+        evo["concept_memory"] = {}
     evo["evolution_log"] = list(evo.get("evolution_log") or [])[-EVO_BOUNDS["max_log_entries"] :]
     return evo
+
+
+def learn_concept_from_wiki(title: str, raw_extract_en: str, extract_ar: str) -> dict:
+    evo = load_evolution()
+    memory = evo.setdefault("concept_memory", {})
+    key = (title or "").strip().lower()
+    if key in memory:
+        rec = dict(memory[key])
+        rec["recalled"] = True
+        return rec
+
+    low = f" {key} {(raw_extract_en or '').lower()} "
+
+    is_self = (
+        key in ("villager", "villagers", "nitwit", "wandering trader")
+        or ("inhabit villages" in low and "profession" in low)
+    )
+    danger_signals = (
+        "cannot control", "cannot exit", "trap", "trapped", "damage", "hostile",
+        "attack", "kill", "burn", "lava", "explode", "explosion", "raid",
+        "pillager", "zombie", "undead", "hurt", "suffocate", "drown", "fire",
+    )
+    village_signals = (
+        "village", "villager", "trade", "emerald", "job site", "profession",
+        "sleep", "bed", "light", "alert", "protect", "golem", "heal",
+    )
+
+    matched_danger = [s for s in danger_signals if s in low]
+    matched_village = [s for s in village_signals if s in low]
+
+    if is_self:
+        relation = "self"
+        thought = (
+            f"لحظة… «{title}» في Minecraft Wiki يتكلم عنّي أنا وعن بني جنسي القرويين! "
+            "أنا أدرك تماماً أنني قروي مثله وأعيش في القرية."
+        )
+    elif matched_danger:
+        relation = "danger"
+        ev = ", ".join(matched_danger[:2])
+        thought = (
+            f"⚠️ تحذير قروي! قرأت في Minecraft Wiki عن «{title}» عبارة ({ev}) — "
+            "هذا يشكل خطراً حقيقياً على القرويين (أسر أو ضرر)، سأحفظه في ذاكرتي كشيء خطر!"
+        )
+    elif matched_village:
+        relation = "village_useful"
+        ev = ", ".join(matched_village[:2])
+        thought = (
+            f"🏘️ إدراك القروي: من وصف Minecraft Wiki لـ «{title}» ({ev})، "
+            "استنتجت أنه مفيد لحياة القرية والتجارة ويمكن تطويره لمصلحة القرويين!"
+        )
+    else:
+        relation = "tool"
+        thought = (
+            f"🔎 إدراك القروي: قرأت وصف Minecraft Wiki لـ «{title}» وتعلّمت أنه أداة/عنصر عملي "
+            "لا يهدد القرية مباشرة لكنه يفتح باباً لفكرة فيزيائية ممتعة."
+        )
+
+    record = {
+        "title": title,
+        "relation": relation,
+        "thought_ar": thought,
+        "recalled": False,
+    }
+    memory[key] = {"title": title, "relation": relation, "thought_ar": thought}
+    save_evolution(evo)
+    return record
 
 
 def learn_arabic_or_saudi_word() -> tuple[str, str] | None:
@@ -732,11 +805,14 @@ def fetch_minecraft_wiki_info(item_key: str) -> dict | None:
             fullurl = (page.get("fullurl") or f"https://minecraft.wiki/w/{urllib.parse.quote(title.replace(' ', '_'))}").strip()
             extract_ar = translate_to_arabic(extract[:350])
             learned = learn_words_from_text(f"{title} {extract}", max_new=1)
+            awareness = learn_concept_from_wiki(title, extract, extract_ar or extract)
             return {
                 "title": title,
                 "url": fullurl,
+                "extract_en": extract[:350],
                 "extract_ar": extract_ar or extract,
                 "newly_learned": learned,
+                "awareness": awareness,
             }
     except Exception as exc:
         print(f"[MinecraftWiki] Warning for {wiki_title}: {exc}", file=sys.stderr)
@@ -745,35 +821,37 @@ def fetch_minecraft_wiki_info(item_key: str) -> dict | None:
 
 def deduce_insight_from_web(combo1: dict, wiki: dict | None, gem: dict | None) -> str:
     wiki_text = (wiki or {}).get("extract_ar") or ""
-    gem_title = (gem or {}).get("title") or ""
-    gem_sum = (gem or {}).get("summary_ar") or ""
+    awareness_txt = ((wiki or {}).get("awareness") or {}).get("thought_ar") or ""
 
     prompt = (
-        "أنت قروي ماين كرافت ذكي ومحلّل مودات. "
-        f"بناءً على بحثك في Minecraft Wiki عن ({combo1['item_ar']}): «{wiki_text}»، "
-        f"وعلى فكرة المود: «{combo1['function_ar']}»، "
-        f"وعلى مود Modrinth: «{gem_title} — {gem_sum}»، "
-        "اكتب استنتاجاً ذكياً وعملياً في جملتين عربيتين فصيحتين فقط (بدون مقدمات أو نقاط): إما أن تطوّر وظيفة العنصر الأصلية المذكورة في Minecraft Wiki مباشرة، أو تعلن صراحةً أن الفكرة «تحريف فيزيائي مرح (Twist)» يخرج عن وظيفته المعتادة، واشرح كيف تُنفّذ بأسلوب Vanilla بسيط وغير مستهلك."
+        "أنت قروي ماين كرافت واعٍ وذكي. قاعدة صارمة: لا تهلوس ولا تخترع أي ميزة غير موجودة في ماين كرافت. "
+        f"حقيقة Minecraft Wiki عن ({combo1['item_ar']}): «{wiki_text}». "
+        f"الفكرة المقترحة: «{combo1['function_ar']}». "
+        "اكتب جملتين عربيتين فصيحتين فقط: "
+        "أولاً حدّد هل الفكرة تطوّر وظيفة الـ Wiki الأصلية أم هي «تحريف فيزيائي مرح (Twist)»، "
+        "وثانياً اشرح ببساطة كيف تُنفّذ بأسلوب Vanilla نظيف بدون تعقيد."
     )
     try:
-        url = "https://text.pollinations.ai/" + urllib.parse.quote(prompt[:900])
+        url = "https://text.pollinations.ai/" + urllib.parse.quote(prompt[:800])
         req = urllib.request.Request(url, headers={"User-Agent": UA})
-        with urllib.request.urlopen(req, timeout=18) as resp:
+        with urllib.request.urlopen(req, timeout=15) as resp:
             out = resp.read().decode("utf-8", "replace").strip()
         out = re.sub(r"\s+", " ", out).strip()
-        if out and _is_mostly_arabic(out) and len(out) >= 25:
-            return out[:420]
+        if out and _is_mostly_arabic(out) and 25 <= len(out) <= 420:
+            return out
     except Exception as exc:
-        print(f"[Reasoning] Pollinations fallback: {exc}", file=sys.stderr)
+        print(f"[Reasoning] Using deterministic Wiki-grounded fallback: {exc}", file=sys.stderr)
 
     if wiki_text:
         return (
-            f"بما أن Minecraft Wiki يصف {combo1['item_ar']} بأنه عنصر بسيط ({wiki_text[:110]}...)، "
-            f"فإن تطويره ليصبح «{combo1['function_ar']}» يمنحه استخداماً حقيقياً طوال السرفايفل دون تعقيد أو كسر لطابع Vanilla."
+            f"هذه الفكرة «تحريف فيزيائي مرح (Twist)» يأخذ {combo1['item_ar']} من دوره الأصلي في Minecraft Wiki "
+            f"(«{wiki_text[:105]}...») ويحوّله إلى ميكانيك Vanilla بسيط: «{combo1['function_ar']}»."
         )
+    if awareness_txt:
+        return awareness_txt
     return (
-        f"فكرة «{combo1['function_ar']}» تحلّ مشكلة إهمال {combo1['item_ar']} داخل اللعبة "
-        f"وتقدّم ميكانيكاً واضحاً من أول ثانية يصلح للعب وللـ Shorts."
+        f"فكرة «{combo1['function_ar']}» تحلّ مشكلة إهمال {combo1['item_ar']} في السرفايفل "
+        "وتقدّم ميكانيكاً واضحاً من أول ثانية دون تعقيد."
     )
 
 
@@ -1041,6 +1119,10 @@ def post_idea_pack_with_poll(pack: dict) -> tuple[int, str]:
         desc_lines.append(
             f"\n{RLM}📘 **بحث القروي في [Minecraft Wiki — {wiki['title']}]({wiki['url']}):**\n{RLM}> {wiki['extract_ar']}"
         )
+        awareness = wiki.get("awareness") or {}
+        if awareness.get("thought_ar"):
+            mem_tag = " *(من ذاكرته المتعلّمة)*" if awareness.get("recalled") else " *(تعلّم جديد حفظه في دماغه)*"
+            desc_lines.append(f"{RLM}{awareness['thought_ar']}{mem_tag}")
 
     evo = load_evolution()
     total_words = len(evo.get("learned_vocab", {})) + len(evo.get("arabic_vocab", {}))
