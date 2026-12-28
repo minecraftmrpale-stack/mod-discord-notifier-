@@ -612,6 +612,39 @@ def save_state(state: dict) -> None:
         f.write("\n")
 
 
+def fetch_minecraft_wiki_info(item_key: str) -> dict | None:
+    if not item_key:
+        return None
+    wiki_title = item_key.replace("_", " ").title()
+    url = (
+        "https://minecraft.wiki/api.php?action=query"
+        f"&titles={urllib.parse.quote(wiki_title)}"
+        "&redirects=1&prop=extracts|info&exintro=1&explaintext=1&exsentences=2&inprop=url&format=json"
+    )
+    try:
+        data = _get_json(url, timeout=12)
+        pages = (data.get("query") or {}).get("pages") or {}
+        for pid, page in pages.items():
+            if str(pid) == "-1":
+                continue
+            extract = (page.get("extract") or "").strip()
+            if not extract:
+                continue
+            title = (page.get("title") or wiki_title).strip()
+            fullurl = (page.get("fullurl") or f"https://minecraft.wiki/w/{urllib.parse.quote(title.replace(' ', '_'))}").strip()
+            extract_ar = translate_to_arabic(extract[:350])
+            learned = learn_words_from_text(f"{title} {extract}", max_new=1)
+            return {
+                "title": title,
+                "url": fullurl,
+                "extract_ar": extract_ar or extract,
+                "newly_learned": learned,
+            }
+    except Exception as exc:
+        print(f"[MinecraftWiki] Warning for {wiki_title}: {exc}", file=sys.stderr)
+    return None
+
+
 def build_idea_pack(seen: set[str], state: dict) -> dict:
     evo = load_evolution()
     weights = {"items": evo.get("item_weights") or {}, "actions": evo.get("action_weights") or {}}
@@ -621,6 +654,7 @@ def build_idea_pack(seen: set[str], state: dict) -> dict:
     local_seen.add(combo1["id"])
     combo2 = generate_vanilla_combo_idea(local_seen, weights)
     local_seen.add(combo2["id"])
+    wiki_info = fetch_minecraft_wiki_info(combo1["item_key"])
 
     gem = fetch_filtered_modrinth_gem(local_seen)
     if gem:
@@ -650,6 +684,7 @@ def build_idea_pack(seen: set[str], state: dict) -> dict:
         "combo1": combo1,
         "combo2": combo2,
         "gem": gem,
+        "wiki": wiki_info,
         "icon_url": icon_url,
         "banner_url": banner_url,
         "ids": [combo1["id"], combo2["id"], gem["id"]],
@@ -862,6 +897,12 @@ def post_idea_pack_with_poll(pack: dict) -> tuple[int, str]:
             desc_lines.append(f"**🔑 أهم النقاط:**\n{gem['highlights_ar']}")
         desc_lines.append(f"• **📊 التحميلات:** `{gem.get('downloads', 0):,}` | **🏷️ التصنيف:** `{gem.get('category', '')}`")
 
+    wiki = pack.get("wiki")
+    if wiki:
+        desc_lines.append(
+            f"\n📘 **بحث القروي في [Minecraft Wiki — {wiki['title']}]({wiki['url']}):**\n{wiki['extract_ar']}"
+        )
+
     evo = load_evolution()
     reused_word = pick_learned_word_spark(evo)
     if reused_word:
@@ -870,7 +911,7 @@ def post_idea_pack_with_poll(pack: dict) -> tuple[int, str]:
             f"\n📚 **كلمة تعلّمها القروي وأعاد استخدامها:** `{en_w}` = **{ar_m}** → *تخيّل دمج «{ar_m}» داخل إحدى الأفكار أعلاه!*"
         )
 
-    newly_learned = gem.get("newly_learned") or []
+    newly_learned = list(gem.get("newly_learned") or []) + list((wiki or {}).get("newly_learned") or [])
     if newly_learned:
         pairs = " • ".join(f"`{w}` = **{m}**" for w, m in newly_learned)
         desc_lines.append(f"📖 **تعلّم اليوم:** {pairs} *(قاموس القروي: `{len(evo.get('learned_vocab', {}))}` كلمة)*")
