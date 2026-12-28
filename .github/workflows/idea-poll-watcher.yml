@@ -1,8 +1,8 @@
-name: Idea Poll Watcher (8 Staggered Crons)
+name: Idea Poll Watcher (12 Staggered Crons)
 
 on:
   schedule:
-    # 8 non-multiple intervals (all >= 5 min GitHub Actions minimum)
+    # 12 non-multiple intervals (all >= 5 min GitHub Actions minimum)
     - cron: "*/7 * * * *"
     - cron: "*/8 * * * *"
     - cron: "*/9 * * * *"
@@ -11,6 +11,10 @@ on:
     - cron: "*/12 * * * *"
     - cron: "*/13 * * * *"
     - cron: "*/17 * * * *"
+    - cron: "*/19 * * * *"
+    - cron: "*/23 * * * *"
+    - cron: "*/29 * * * *"
+    - cron: "*/31 * * * *"
   workflow_dispatch:
 
 concurrency:
