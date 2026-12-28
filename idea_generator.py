@@ -515,11 +515,11 @@ def record_vote_weights(state: dict, counts: dict[int, int]) -> None:
                 act_w[ak] = min(15, int(act_w.get(ak, 1)) + votes)
 
 
-def post_vote_summary(idea_title: str, counts: dict[int, int]) -> int:
+def post_vote_summary_with_followup(idea_title: str, counts: dict[int, int]) -> tuple[int, str]:
     positive = {k: v for k, v in counts.items() if k in range(1, 6) and v > 0}
     total = sum(positive.values())
     if total == 0:
-        return 0
+        return 0, ""
     top_id = max(positive, key=lambda k: positive[k])
     reaction = vr.pick_reply(VOTE_CATEGORY_MAP.get(top_id, "chat"))
     lines = [
@@ -530,17 +530,77 @@ def post_vote_summary(idea_title: str, counts: dict[int, int]) -> int:
         lines.append(f"- {POLL_LABELS.get(k, str(k))}: **{v}**")
     lines.append(f"\n🏆 **الأكثر تصويتاً الآن:** {POLL_LABELS.get(top_id, '')}")
 
-    payload = {"content": "\n".join(lines)[:2000]}
+    payload = {
+        "content": "\n".join(lines)[:2000],
+        "poll": {
+            "question": {"text": "هِرْم! 🎉 هل تريدني أجيب لك 3 أفكار جديدة الآن؟"},
+            "answers": [
+                {"poll_media": {"text": "نعم — هات 3 أفكار جديدة الآن!", "emoji": {"name": "✅"}}},
+                {"poll_media": {"text": "لا — خلّنا نركّز على هذه الفكرة", "emoji": {"name": "⏸️"}}},
+            ],
+            "duration": 24,
+            "allow_multiselect": False,
+        },
+    }
     data = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
-        WEBHOOK_URL,
+        _webhook_with_wait(WEBHOOK_URL),
         data=data,
         headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=20) as resp:
-        return resp.status
+        body = resp.read().decode("utf-8", "replace").strip()
+        msg_id = ""
+        if body:
+            try:
+                msg_id = str(json.loads(body).get("id") or "")
+            except Exception:
+                msg_id = ""
+        return resp.status, msg_id
 
+
+def post_simple_message(text: str) -> None:
+    try:
+        payload = {"content": text[:2000]}
+        data = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            WEBHOOK_URL,
+            data=data,
+            headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=15):
+            pass
+    except Exception as exc:
+        print(f"[Message] Warning: {exc}", file=sys.stderr)
+
+
+def fetch_poll_counts_by_id(message_id: str) -> tuple[dict[int, int] | None, bool]:
+    mid = (message_id or "").strip()
+    if not mid or not WEBHOOK_URL:
+        return None, True
+    msg_url = _webhook_message_url(WEBHOOK_URL, mid)
+    try:
+        req = urllib.request.Request(msg_url, headers={"User-Agent": UA}, method="GET")
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            msg = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return None, True
+        print(f"[PollCheck] HTTP {exc.code} inspecting {mid}: {exc.reason}", file=sys.stderr)
+        return None, False
+    except Exception as exc:
+        print(f"[PollCheck] Could not inspect {mid}: {exc}", file=sys.stderr)
+        return None, False
+
+    results = (msg.get("poll") or {}).get("results") or {}
+    counts: dict[int, int] = {}
+    for entry in results.get("answer_counts") or []:
+        ans_id = entry.get("id")
+        if ans_id is not None:
+            counts[int(ans_id)] = int(entry.get("count") or 0)
+    return counts, False
 
 def post_skip_notice() -> None:
     try:
@@ -668,6 +728,7 @@ def _save_pack_to_state(state: dict, pack: dict, msg_id: str) -> None:
         state["last_message_id"] = msg_id
     state["last_idea_title"] = pack["title"]
     state["last_reported_votes"] = 0
+    state["followup_message_id"] = ""
     state["last_combos"] = {
         "combo1": {"item_key": pack["combo1"]["item_key"], "action_key": pack["combo1"]["action_key"]},
         "combo2": {"item_key": pack["combo2"]["item_key"], "action_key": pack["combo2"]["action_key"]},
@@ -676,6 +737,32 @@ def _save_pack_to_state(state: dict, pack: dict, msg_id: str) -> None:
 
 
 def run_check_votes(state: dict, seen: set[str]) -> bool:
+    followup_id = (state.get("followup_message_id") or "").strip()
+    if followup_id:
+        f_counts, f_missing = fetch_poll_counts_by_id(followup_id)
+        if f_missing:
+            state["followup_message_id"] = ""
+            save_state(state)
+        elif f_counts is not None:
+            if f_counts.get(1, 0) > 0:
+                print("[Followup] User voted YES — waiting 10s then sending a fresh 3-idea pack!")
+                state["followup_message_id"] = ""
+                save_state(state)
+                post_simple_message("🧑‍🌾 هِرْم! حاضر يا زعيم — لحظة أفتّش السوق وأجيب لك 3 أفكار جديدة! (10 ثوانٍ ⏳)")
+                time.sleep(10)
+                pack = build_idea_pack(seen, state)
+                status, new_msg_id = post_idea_pack_with_poll(pack)
+                if status in (200, 204):
+                    _save_pack_to_state(state, pack, new_msg_id)
+                    print(f"Posted follow-up pack: {pack['title']} msg_id={new_msg_id}")
+                    return True
+            elif f_counts.get(2, 0) > 0:
+                print("[Followup] User voted NO — staying quiet so they can focus.")
+                state["followup_message_id"] = ""
+                save_state(state)
+                post_simple_message("🧑‍🌾 تمام يا بطل! 💪 بالتوفيق في تنفيذ الفكرة — سأنتظر بهدوء حتى تطلبني! 💎")
+                return True
+
     last_msg_id, counts, missing = fetch_last_poll_counts(state)
 
     if missing:
@@ -710,16 +797,17 @@ def run_check_votes(state: dict, seen: set[str]) -> bool:
     prev_reported = int(state.get("last_reported_votes") or 0)
     if total_pos > prev_reported:
         record_vote_weights(state, counts)
-        status = post_vote_summary(state.get("last_idea_title", ""), counts)
+        status, f_msg_id = post_vote_summary_with_followup(state.get("last_idea_title", ""), counts)
         if status in (200, 204):
             state["last_reported_votes"] = total_pos
+            if f_msg_id:
+                state["followup_message_id"] = f_msg_id
             save_state(state)
-            print(f"[PollCheck] Posted vote update & updated weights (total={total_pos}).")
+            print(f"[PollCheck] Posted vote celebration + Yes/No follow-up poll (total={total_pos}, followup={f_msg_id}).")
             return True
 
     print(f"[PollCheck] No new votes (total={total_pos}, skip=0).")
     return False
-
 
 def main() -> int:
     dry_run = "--dry-run" in sys.argv
