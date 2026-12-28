@@ -1,0 +1,19 @@
+{
+  "generation": 1,
+  "total_positive_votes": 0,
+  "total_skips": 0,
+  "skip_streak": 0,
+  "modrinth_min_downloads": 50,
+  "modrinth_max_downloads": 50000,
+  "modrinth_sort_modes": [
+    "updated",
+    "follows"
+  ],
+  "item_weights": {},
+  "action_weights": {},
+  "target_weights": {},
+  "learned_banned_tags": [],
+  "evolution_log": [
+    "Gen 1: Initial Villager Brain created with strict safety bounds."
+  ]
+}
