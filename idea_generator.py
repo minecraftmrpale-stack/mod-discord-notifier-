@@ -9,6 +9,8 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
+import villager_replies as vr
+
 WEBHOOK_URL = os.environ.get("IDEA_WEBHOOK_URL") or os.environ.get("DISCORD_WEBHOOK_URL", "")
 WEBHOOK_URL = WEBHOOK_URL.strip()
 STATE_FILE = "idea_state.json"
@@ -72,50 +74,14 @@ POLL_LABELS = {
     6: "⏭️ مرّر — أريد فكرة أخرى",
 }
 
-VILLAGER_INTROS = [
-    "هِرْم... تعبت وأنا أقلّب بالإنترنت عشان أجيب لك هذه الفكرة! ☕",
-    "هممم! لقيت فكرة جديدة في سوق القرية، شوف إذا تستاهل إيميرالد! 💎",
-    "أهلاً يا زعيم! القروي التعبان رجعلك بصفقة أفكار جديدة 😄",
-    "هِرْم! صحيت من النوم مخصوص عشان أصيد لك هذه الفكرة غير المستهلكة!",
-    "يا شباب `#idea`! جبت لكم شيء طازج قبل ما يكتشفه باقي القرويين 👀",
-    "بدون AI وبدون كسل — قروي أصلي جابلك هذه الفكرة من الميدان! ⛏️",
-]
-
-VILLAGER_SKIP_REPLIES = [
-    "هااااه... ما عجبتك؟ 😢 حاضر، رميتها في البركان وجبتلك غيرها!",
-    "هِرْم! طلباتك أوامر يا زعيم — تخطّيت القديمة ولقيت لك صفقة جديدة!",
-    "طيب طيب لا تعصّب! 😅 القروي اشتغل زيادة وجابلك فكرة جديدة تماماً:",
-    "أوف، حذفتها بسرعة قبل ما يشوفها أحد! وهذه وحدة أحلى:",
-]
-
-VILLAGER_VOTE_REACTIONS = {
-    1: [
-        "هِرْم!! 🔥 ذوقك أسطوري — هذه الفكرة تستاهل 64 إيميرالد!",
-        "🔥 نار يا حبيبي نار! القروي فخور باختياركم!",
-    ],
-    2: [
-        "💎 كنت أعرف إنها جوهرة مخفية ومش مستهلكة!",
-        "هممم... 💎 اختيار ذكي جداً!",
-    ],
-    3: [
-        "🎥 صوّر الفيديو بسرعة قبل ما يسرقها يوتيوبر ثاني!",
-        "🎥 خلاص حضّر المونتاج — هذه محتوى قوي!",
-    ],
-    4: [
-        "🎮 يلا افتح ماين كرافت وجرّبها، وأنا أنتظرك في القرية!",
-        "🎮 حمّستني أجربها بنفسي... لو كان عندي يدين! 😂",
-    ],
-    5: [
-        "🛠️ تمام! أضف لمستك عليها وتطلع تحفة فنية.",
-        "🛠️ القروي يحترم النقد البنّاء — بالتوفيق في التطوير!",
-    ],
+VOTE_CATEGORY_MAP = {
+    1: "fire",
+    2: "gem",
+    3: "video",
+    4: "play",
+    5: "improve",
+    6: "skip",
 }
-
-VILLAGER_OUTROS = [
-    "صوّت تحت يا بطل قبل ما أرجع أبيع كتب بأسعار خيالية 📚",
-    "هِرْم... لا تنسَ تصوّت، رأيك هو اللي يحدد الصفقة الجاية!",
-    "لو عندك تعديل أو فكرة أجنّ، اكتبها هنا في الشات! 💬",
-]
 
 
 def _get_json(url: str, timeout: int = 15):
@@ -373,7 +339,7 @@ def post_vote_summary(idea_title: str, counts: dict[int, int]) -> int:
     if total == 0:
         return 0
     top_id = max(positive, key=lambda k: positive[k])
-    reaction = random.choice(VILLAGER_VOTE_REACTIONS.get(top_id, ["هِرْم! شكراً على التصويت!"]))
+    reaction = vr.pick_reply(VOTE_CATEGORY_MAP.get(top_id, "chat"))
     lines = [
         f"🧑‍🌾 {reaction}",
         f"\n📊 **تحديث التصويت على:** {idea_title or 'آخر فكرة'}",
@@ -396,7 +362,7 @@ def post_vote_summary(idea_title: str, counts: dict[int, int]) -> int:
 
 def post_skip_notice() -> None:
     try:
-        payload = {"content": random.choice(VILLAGER_SKIP_REPLIES)}
+        payload = {"content": vr.pick_reply("skip")}
         data = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(
             WEBHOOK_URL,
@@ -438,7 +404,7 @@ def post_idea_with_poll(idea: dict) -> tuple[int, str]:
         desc_lines.append(f"\n**📊 التحميلات الحالية:** `{idea['downloads']:,}` *(غير مستهلكة!)*")
     desc_lines.append(f"**🏷️ التصنيف:** `{idea.get('category', 'general')}`")
     desc_lines.append(f"\n✨ **اقتراح التطوير:** {twist}")
-    desc_lines.append(f"_{random.choice(VILLAGER_OUTROS)}_")
+    desc_lines.append(f"_{vr.pick_reply('outro')}_")
 
     display_title = idea.get("title_ar") or idea.get("title") or "فكرة جديدة"
     embed = {
@@ -456,7 +422,7 @@ def post_idea_with_poll(idea: dict) -> tuple[int, str]:
         embed["thumbnail"] = {"url": idea["icon_url"]}
 
     payload = {
-        "content": random.choice(VILLAGER_INTROS),
+        "content": vr.pick_reply("intro"),
         "embeds": [embed],
         "poll": {
             "question": {"text": "هِرْم... ما رأيك في الصفقة؟ اضغط للتصويت!"},
