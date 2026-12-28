@@ -19,8 +19,23 @@ STOPWORDS_AR_EN = {
 }
 
 
+AR_DIACRITICS_RE = re.compile(r"[\u064B-\u065F\u0670\u0640]")
+
+
+def normalize_arabic(text: str) -> str:
+    t = AR_DIACRITICS_RE.sub("", text or "")
+    return (
+        t.replace("أ", "ا")
+        .replace("إ", "ا")
+        .replace("آ", "ا")
+        .replace("ة", "ه")
+        .replace("ى", "ي")
+    )
+
+
 def tokenize(text: str) -> list[str]:
-    raw = re.findall(r"[\u0600-\u06FFa-zA-Z]{2,}", (text or "").lower())
+    norm = normalize_arabic(text).lower()
+    raw = re.findall(r"[\u0600-\u06FFa-zA-Z]{2,}", norm)
     return [t for t in raw if t not in STOPWORDS_AR_EN]
 
 
@@ -64,14 +79,14 @@ class VillagerAI:
             json.dump(self.brain, f, indent=2, ensure_ascii=False)
             f.write("\n")
 
-    def ucb_score(self, features: list[str]) -> float:
+    def ucb_score(self, features: list[str], semantic_prior: float = 0.0) -> float:
         total = max(1, int(self.brain.get("total_steps") or 1))
         stats = self.brain.get("feature_stats") or {}
         scores = []
         for feat in features:
             st = stats.get(feat)
             if not st or st.get("pulls", 0) == 0:
-                scores.append(1.25)
+                scores.append(1.15 + 0.45 * semantic_prior)
             else:
                 pulls = int(st["pulls"])
                 avg_r = float(st["reward"]) / pulls
@@ -138,10 +153,15 @@ class VillagerAI:
         skip_sim = max((self._cosine(cand_vec, self._tfidf_vec(d)) for d in skipped_docs), default=0.0)
         return round(like_sim - 0.85 * skip_sim, 4)
 
-    def score_candidate(self, features: list[str], text: str) -> tuple[float, int]:
-        ucb = self.ucb_score(features)
+    def score_candidate(self, features: list[str], text: str, avoid_text: str = "") -> tuple[float, int]:
         sem = self.semantic_preference_score(text)
-        raw = 0.65 * ucb + 0.35 * (sem + 1.0)
+        ucb = self.ucb_score(features, semantic_prior=sem)
+        mmr_penalty = 0.0
+        if avoid_text:
+            v_cand = self._tfidf_vec(tokenize(text))
+            v_avoid = self._tfidf_vec(tokenize(avoid_text))
+            mmr_penalty = 0.45 * self._cosine(v_cand, v_avoid)
+        raw = 0.65 * ucb + 0.35 * (sem + 1.0) - mmr_penalty
         conf = int(max(55, min(98, round(50 + 45 * (1 / (1 + math.exp(-1.1 * (raw - 0.7))))))))
         return round(raw, 4), conf
 
