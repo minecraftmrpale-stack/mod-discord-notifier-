@@ -49,19 +49,14 @@ def bot_loop():
 
     if not state.get("last_message_id"):
         try:
-            idea = ig.pick_idea(seen)
-            status, msg_id = ig.post_idea_with_poll(idea)
+            pack = ig.build_idea_pack(seen, state)
+            status, msg_id = ig.post_idea_pack_with_poll(pack)
             if status in (200, 204):
-                seen.add(idea["id"])
-                state.setdefault("seen_ids", []).append(idea["id"])
-                if msg_id:
-                    state["last_message_id"] = msg_id
-                state["last_idea_title"] = idea["title"]
-                state["last_reported_votes"] = 0
-                ig.save_state(state)
-                STATUS["last_idea"] = idea["title"]
+                ig._save_pack_to_state(state, pack, msg_id)
+                seen = set(state.get("seen_ids", []))
+                STATUS["last_idea"] = pack["title"]
                 last_idea_at = time.time()
-                print(f"[Koyeb] Posted initial idea: {idea['title']}", flush=True)
+                print(f"[Koyeb] Posted initial 3-idea pack: {pack['title']}", flush=True)
         except Exception as exc:
             STATUS["last_error"] = str(exc)
             print(f"[Koyeb] Initial post error: {exc}", flush=True)
@@ -77,19 +72,14 @@ def bot_loop():
                     last_idea_at = time.time()
 
             if time.time() - last_idea_at >= IDEA_INTERVAL_S:
-                idea = ig.pick_idea(seen)
-                status, msg_id = ig.post_idea_with_poll(idea)
+                pack = ig.build_idea_pack(seen, state)
+                status, msg_id = ig.post_idea_pack_with_poll(pack)
                 if status in (200, 204):
-                    seen.add(idea["id"])
-                    state.setdefault("seen_ids", []).append(idea["id"])
-                    if msg_id:
-                        state["last_message_id"] = msg_id
-                    state["last_idea_title"] = idea["title"]
-                    state["last_reported_votes"] = 0
-                    ig.save_state(state)
-                    STATUS["last_idea"] = idea["title"]
+                    ig._save_pack_to_state(state, pack, msg_id)
+                    seen = set(state.get("seen_ids", []))
+                    STATUS["last_idea"] = pack["title"]
                     last_idea_at = time.time()
-                    print(f"[Koyeb] Scheduled idea posted: {idea['title']}", flush=True)
+                    print(f"[Koyeb] Scheduled 3-idea pack posted: {pack['title']}", flush=True)
 
             STATUS["last_error"] = ""
         except Exception as exc:
