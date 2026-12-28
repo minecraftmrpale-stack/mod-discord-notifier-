@@ -9,6 +9,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
+import villager_ai as vai
 import villager_replies as vr
 
 WEBHOOK_URL = os.environ.get("IDEA_WEBHOOK_URL") or os.environ.get("DISCORD_WEBHOOK_URL", "")
@@ -701,6 +702,14 @@ def evolve_on_skip(state: dict) -> str:
         {"title": state.get("last_idea_title", ""), "outcome": "skipped", "gen": evo["generation"]}
     )
 
+    ai = vai.get_ai()
+    for key in ("combo1", "combo2"):
+        c = last_combos.get(key) or {}
+        ik, ak = c.get("item_key"), c.get("action_key")
+        feats = [f for f in (f"item:{ik}" if ik else "", f"act:{ak}" if ak else "") if f]
+        if feats:
+            ai.reinforce(feats, reward=-0.8, text=state.get("last_idea_title", ""))
+
     save_evolution(evo)
     return announcement
 
@@ -736,6 +745,16 @@ def evolve_on_positive_vote(state: dict, counts: dict[int, int]) -> str:
     evo.setdefault("episodic_memory", []).append(
         {"title": state.get("last_idea_title", ""), "outcome": "liked", "votes": total_new, "gen": evo["generation"]}
     )
+
+    ai = vai.get_ai()
+    for ans_id, key in [(1, "combo1"), (2, "combo2")]:
+        votes = counts.get(ans_id, 0)
+        if votes > 0 and key in last_combos:
+            c = last_combos[key]
+            ik, ak = c.get("item_key"), c.get("action_key")
+            feats = [f for f in (f"item:{ik}" if ik else "", f"act:{ak}" if ak else "") if f]
+            if feats:
+                ai.reinforce(feats, reward=1.5 * votes, text=state.get("last_idea_title", ""))
 
     save_evolution(evo)
     return announcement
@@ -826,6 +845,9 @@ def _compose_arabic_idea(item_ar: str, is_fem: bool, verb_m: str, verb_f: str, s
 def generate_vanilla_combo_idea(seen: set[str], weights: dict) -> dict:
     item_w = weights.get("items") or {}
     act_w = weights.get("actions") or {}
+    ai = vai.get_ai()
+    candidates: list[dict] = []
+    picked_ids: set[str] = set()
 
     for _ in range(50):
         item_key, item_ar, is_fem, why_vanilla = _weighted_choice(VANILLA_ITEMS, item_w)
@@ -833,29 +855,46 @@ def generate_vanilla_combo_idea(seen: set[str], weights: dict) -> dict:
         tgt_key = random.choice(compat_targets)
         tgt_ar = VANILLA_TARGETS[tgt_key]
         combo_id = f"combo:{item_key}:{act_key}:{tgt_key}"
-        if combo_id not in seen:
-            return {
-                "id": combo_id,
-                "item_key": item_key,
-                "action_key": act_key,
-                "item_ar": item_ar,
-                "function_ar": _compose_arabic_idea(item_ar, is_fem, verb_m, verb_f, suffix, tgt_ar),
-                "why_vanilla": why_vanilla,
-                "scope": weight_tag,
-            }
+        if combo_id not in seen and combo_id not in picked_ids:
+            picked_ids.add(combo_id)
+            fn_ar = _compose_arabic_idea(item_ar, is_fem, verb_m, verb_f, suffix, tgt_ar)
+            score, conf = ai.score_candidate([f"item:{item_key}", f"act:{act_key}", f"tgt:{tgt_key}"], fn_ar)
+            candidates.append(
+                {
+                    "id": combo_id,
+                    "item_key": item_key,
+                    "action_key": act_key,
+                    "item_ar": item_ar,
+                    "function_ar": fn_ar,
+                    "why_vanilla": why_vanilla,
+                    "scope": weight_tag,
+                    "ai_score": score,
+                    "ai_confidence": conf,
+                }
+            )
+            if len(candidates) >= 6:
+                break
+
+    if candidates:
+        candidates.sort(key=lambda c: c["ai_score"], reverse=True)
+        return candidates[0]
 
     item_key, item_ar, is_fem, why_vanilla = random.choice(VANILLA_ITEMS)
     act_key, verb_m, verb_f, suffix, weight_tag, compat_targets = random.choice(VANILLA_ACTIONS)
     tgt_key = random.choice(compat_targets)
     tgt_ar = VANILLA_TARGETS[tgt_key]
+    fn_ar = _compose_arabic_idea(item_ar, is_fem, verb_m, verb_f, suffix, tgt_ar)
+    score, conf = ai.score_candidate([f"item:{item_key}", f"act:{act_key}", f"tgt:{tgt_key}"], fn_ar)
     return {
         "id": f"combo:{item_key}:{act_key}:{tgt_key}:{int(time.time())}",
         "item_key": item_key,
         "action_key": act_key,
         "item_ar": item_ar,
-        "function_ar": _compose_arabic_idea(item_ar, is_fem, verb_m, verb_f, suffix, tgt_ar),
+        "function_ar": fn_ar,
         "why_vanilla": why_vanilla,
         "scope": weight_tag,
+        "ai_score": score,
+        "ai_confidence": conf,
     }
 
 
@@ -914,38 +953,16 @@ def fetch_minecraft_wiki_info(item_key: str) -> dict | None:
 
 
 def deduce_insight_from_web(combo1: dict, wiki: dict | None, gem: dict | None) -> str:
-    wiki_text = (wiki or {}).get("extract_ar") or ""
-    awareness_txt = ((wiki or {}).get("awareness") or {}).get("thought_ar") or ""
-
-    prompt = (
-        "أنت قروي ماين كرافت واعٍ وذكي. قاعدة صارمة: لا تهلوس ولا تخترع أي ميزة غير موجودة في ماين كرافت. "
-        f"حقيقة Minecraft Wiki عن ({combo1['item_ar']}): «{wiki_text}». "
-        f"الفكرة المقترحة: «{combo1['function_ar']}». "
-        "اكتب جملتين عربيتين فصيحتين فقط: "
-        "أولاً حدّد هل الفكرة تطوّر وظيفة الـ Wiki الأصلية أم هي «تحريف فيزيائي مرح (Twist)»، "
-        "وثانياً اشرح ببساطة كيف تُنفّذ بأسلوب Vanilla نظيف بدون تعقيد."
-    )
-    try:
-        url = "https://text.pollinations.ai/" + urllib.parse.quote(prompt[:800])
-        req = urllib.request.Request(url, headers={"User-Agent": UA})
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            out = resp.read().decode("utf-8", "replace").strip()
-        out = re.sub(r"\s+", " ", out).strip()
-        if out and _is_mostly_arabic(out) and 25 <= len(out) <= 420:
-            return out
-    except Exception as exc:
-        print(f"[Reasoning] Using deterministic Wiki-grounded fallback: {exc}", file=sys.stderr)
-
-    if wiki_text:
-        return (
-            f"هذه الفكرة «تحريف فيزيائي مرح (Twist)» يأخذ {combo1['item_ar']} من دوره الأصلي في Minecraft Wiki "
-            f"(«{wiki_text[:105]}...») ويحوّله إلى ميكانيك Vanilla بسيط: «{combo1['function_ar']}»."
-        )
-    if awareness_txt:
-        return awareness_txt
-    return (
-        f"فكرة «{combo1['function_ar']}» تحلّ مشكلة إهمال {combo1['item_ar']} في السرفايفل "
-        "وتقدّم ميكانيكاً واضحاً من أول ثانية دون تعقيد."
+    wiki_ar = (wiki or {}).get("extract_ar") or ""
+    relation = ((wiki or {}).get("awareness") or {}).get("relation") or "tool"
+    confidence_pct = int(combo1.get("ai_confidence") or 75)
+    return vai.get_ai().deduce_grounded_arabic(
+        item_ar=combo1["item_ar"],
+        function_ar=combo1["function_ar"],
+        scope=combo1["scope"],
+        wiki_ar=wiki_ar,
+        relation=relation,
+        confidence_pct=confidence_pct,
     )
 
 
@@ -1332,7 +1349,7 @@ def post_idea_pack_with_poll(pack: dict) -> tuple[int, str]:
 
     deduction = (pack.get("deduction") or "").strip()
     if deduction:
-        desc_lines.append(f"\n{RLM}🧠 **استنتاج القروي (من بحث الويب و Minecraft Wiki):**\n{RLM}{deduction}")
+        desc_lines.append(f"\n{RLM}🤖 **استنتاج VillagerAI v1.0 المحلي (بدون API خارجي):**\n{deduction}")
     else:
         desc_lines.append(f"\n{RLM}{vr.pick_reply('iq')}")
     cot_summary = (pack.get("cot_summary") or "").strip()
