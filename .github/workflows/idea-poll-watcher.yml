@@ -1,0 +1,37 @@
+name: Idea Poll Watcher (Every 12 Minutes)
+
+on:
+  schedule:
+    # Checks Discord poll votes every 12 minutes (24/7)
+    - cron: "*/12 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Check poll votes and respond
+        env:
+          IDEA_WEBHOOK_URL: ${{ secrets.IDEA_WEBHOOK_URL || secrets.DISCORD_WEBHOOK_URL }}
+        run: python idea_generator.py --check-votes
+
+      - name: Save updated idea_state.json
+        run: |
+          if [ -n "$(git status --porcelain idea_state.json)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add idea_state.json
+            git commit -m "Update idea_state.json"
+            git push
+          fi
