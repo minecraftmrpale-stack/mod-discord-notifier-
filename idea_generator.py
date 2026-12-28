@@ -487,6 +487,38 @@ def get_total_vocab_count(evo: dict) -> int:
     return len(evo.get("learned_vocab") or {}) + len(evo.get("arabic_vocab") or {})
 
 
+def get_villager_rank(xp: int) -> str:
+    if xp >= 250:
+        return "👑 أسطورة القرية (Master)"
+    if xp >= 120:
+        return "💎 ماستر إيميرالد (Expert)"
+    if xp >= 60:
+        return "💛 خبير صفقات (Journeyman)"
+    if xp >= 25:
+        return "⚙️ متدرّب (Apprentice)"
+    return "🤎 مبتدئ (Novice)"
+
+
+GAMEPLAY_TRIGGERS = {
+    "push": "عند الضغط بـ Right-Click مع Shift (يُصدر موجة دفع سريعة)",
+    "pull": "عند الاستمرار بالضغط بالزر الأيمن (سحب تدريجي مع جزيئات)",
+    "cut": "بضغطة سريعة لحظة اقتراب الهدف (توقيت Parry احترافي)",
+    "reflect": "عند التصدّي في اللحظة المناسبة (يردّ الضربة بمؤثر صوتي)",
+    "bounce": "عند الهبوط أو الاصطدام (فيزياء ارتداد بدون ضرر سقوط)",
+    "stick": "عند الرمي أو الوضع على أي سطح (يلتصق فوراً حتى بالسقف)",
+    "freeze": "عند التفعيل بتكلفة 1 XP أو Cooldown قصير (تجميد نظيف لـ 3 ثوانٍ)",
+    "melt": "عند ملامسة البلوك أو السائل لمدة ثانية (تحويل فوري مع بخار)",
+    "spin": "بالضغط المزدوج على الزر الأيمن (دوران سريع يبعد الخطر)",
+    "magnetize": "أثناء حمله في اليد الثانية Offhand (جذب تلقائي خفيف)",
+    "absorb": "بـ Shift + Right-Click لتخزين التأثير ثم إطلاقه لاحقاً",
+    "launch": "عند الشحن لثانية واحدة ثم الإفلات (قذف عالٍ مع دخان)",
+    "swing": "عند التصويب على بلوك قريب والضغط الأيمن (تأرجح سلس)",
+    "echo": "بإصدار نبضة صوتية تُظهر مخطط الأهداف (Glowing) لـ 4 ثوانٍ",
+    "swap": "بالتصويب على الهدف والضغط مع Shift (تبديل فوري مع صوت Ender)",
+    "float": "أثناء السقوط أو القفز المزدوج (طفو هادئ مع جزيئات)",
+}
+
+
 def get_villager_mood(evo: dict) -> str:
     sm = evo.get("self_model") or {}
     fear = int(sm.get("fear_level", 25))
@@ -842,7 +874,7 @@ def _compose_arabic_idea(item_ar: str, is_fem: bool, verb_m: str, verb_f: str, s
     return f"{item_ar} {verb} {tgt_ar} {suffix}"
 
 
-def generate_vanilla_combo_idea(seen: set[str], weights: dict) -> dict:
+def generate_vanilla_combo_idea(seen: set[str], weights: dict, avoid_text: str = "") -> dict:
     item_w = weights.get("items") or {}
     act_w = weights.get("actions") or {}
     ai = vai.get_ai()
@@ -858,7 +890,9 @@ def generate_vanilla_combo_idea(seen: set[str], weights: dict) -> dict:
         if combo_id not in seen and combo_id not in picked_ids:
             picked_ids.add(combo_id)
             fn_ar = _compose_arabic_idea(item_ar, is_fem, verb_m, verb_f, suffix, tgt_ar)
-            score, conf = ai.score_candidate([f"item:{item_key}", f"act:{act_key}", f"tgt:{tgt_key}"], fn_ar)
+            score, conf = ai.score_candidate(
+                [f"item:{item_key}", f"act:{act_key}", f"tgt:{tgt_key}"], fn_ar, avoid_text=avoid_text
+            )
             candidates.append(
                 {
                     "id": combo_id,
@@ -868,6 +902,7 @@ def generate_vanilla_combo_idea(seen: set[str], weights: dict) -> dict:
                     "function_ar": fn_ar,
                     "why_vanilla": why_vanilla,
                     "scope": weight_tag,
+                    "trigger_ar": GAMEPLAY_TRIGGERS.get(act_key, "عند الاستخدام بالزر الأيمن مع Cooldown قصير"),
                     "ai_score": score,
                     "ai_confidence": conf,
                 }
@@ -884,7 +919,9 @@ def generate_vanilla_combo_idea(seen: set[str], weights: dict) -> dict:
     tgt_key = random.choice(compat_targets)
     tgt_ar = VANILLA_TARGETS[tgt_key]
     fn_ar = _compose_arabic_idea(item_ar, is_fem, verb_m, verb_f, suffix, tgt_ar)
-    score, conf = ai.score_candidate([f"item:{item_key}", f"act:{act_key}", f"tgt:{tgt_key}"], fn_ar)
+    score, conf = ai.score_candidate(
+        [f"item:{item_key}", f"act:{act_key}", f"tgt:{tgt_key}"], fn_ar, avoid_text=avoid_text
+    )
     return {
         "id": f"combo:{item_key}:{act_key}:{tgt_key}:{int(time.time())}",
         "item_key": item_key,
@@ -893,6 +930,7 @@ def generate_vanilla_combo_idea(seen: set[str], weights: dict) -> dict:
         "function_ar": fn_ar,
         "why_vanilla": why_vanilla,
         "scope": weight_tag,
+        "trigger_ar": GAMEPLAY_TRIGGERS.get(act_key, "عند الاستخدام بالزر الأيمن مع Cooldown قصير"),
         "ai_score": score,
         "ai_confidence": conf,
     }
@@ -1058,7 +1096,7 @@ def build_idea_pack(seen: set[str], state: dict) -> dict:
 
     combo1 = generate_vanilla_combo_idea(local_seen, weights)
     local_seen.add(combo1["id"])
-    combo2 = generate_vanilla_combo_idea(local_seen, weights)
+    combo2 = generate_vanilla_combo_idea(local_seen, weights, avoid_text=combo1["function_ar"])
     local_seen.add(combo2["id"])
     wiki_info = fetch_minecraft_wiki_info(combo1["item_key"])
 
@@ -1281,11 +1319,13 @@ def post_idea_pack_with_poll(pack: dict) -> tuple[int, str]:
 
     desc_lines = [
         f"{RLM}### 1️⃣ {c1['function_ar']}",
-        f"{RLM}• **العنصر:** {c1['item_ar']} | **الحجم:** `{c1['scope']}`",
+        f"{RLM}• **العنصر:** {c1['item_ar']} | **الحجم:** `{c1['scope']}` | **ثقة AI:** `{c1['ai_confidence']}%`",
+        f"{RLM}• **🎯 طريقة التفعيل:** {c1.get('trigger_ar', 'بالزر الأيمن مع Cooldown قصير')}",
         f"{RLM}• **لماذا Vanilla؟** {c1['why_vanilla']}",
         "",
         f"{RLM}### 2️⃣ {c2['function_ar']}",
-        f"{RLM}• **العنصر:** {c2['item_ar']} | **الحجم:** `{c2['scope']}`",
+        f"{RLM}• **العنصر:** {c2['item_ar']} | **الحجم:** `{c2['scope']}` | **ثقة AI:** `{c2['ai_confidence']}%`",
+        f"{RLM}• **🎯 طريقة التفعيل:** {c2.get('trigger_ar', 'بالزر الأيمن مع Cooldown قصير')}",
         f"{RLM}• **لماذا Vanilla؟** {c2['why_vanilla']}",
         "",
     ]
@@ -1324,8 +1364,9 @@ def post_idea_pack_with_poll(pack: dict) -> tuple[int, str]:
     total_words = get_total_vocab_count(evo)
     sm = evo.get("self_model") or {}
     mood = get_villager_mood(evo)
+    rank = get_villager_rank(int(sm.get("xp", 10)))
     desc_lines.append(
-        f"\n{RLM}🫀 **حالة القروي الداخلية:** {mood} | الخوف `{sm.get('fear_level', 25)}%` • الولاء `{sm.get('loyalty', 75)}%` • XP `{sm.get('xp', 10)}`"
+        f"\n{RLM}🫀 **حالة القروي:** {rank} • {mood} | الخوف `{sm.get('fear_level', 25)}%` • الولاء `{sm.get('loyalty', 75)}%` • XP `{sm.get('xp', 10)}`"
     )
     ar_spark = pick_arabic_saudi_spark(evo)
     if ar_spark:
