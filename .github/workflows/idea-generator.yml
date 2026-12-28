@@ -1,0 +1,37 @@
+name: Idea Generator (Every 5 Hours)
+
+on:
+  schedule:
+    # Runs every 5 hours (24/7)
+    - cron: "0 */5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Fetch trending idea and post with voting poll
+        env:
+          IDEA_WEBHOOK_URL: ${{ secrets.IDEA_WEBHOOK_URL || secrets.DISCORD_WEBHOOK_URL }}
+        run: python idea_generator.py
+
+      - name: Save updated idea_state.json
+        run: |
+          if [ -n "$(git status --porcelain idea_state.json)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add idea_state.json
+            git commit -m "Update idea_state.json"
+            git push
+          fi
