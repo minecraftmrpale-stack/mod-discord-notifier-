@@ -190,6 +190,19 @@ VANILLA_ITEMS = [
     ("lantern", "الفانوس (Lantern)", False, "إضاءة جميلة يمكن ربطها بفيزياء وتفاعل ذكي"),
     ("snowball", "كرة الثلج (Snowball)", True, "لا تسبب ضرراً ومهملة رغم سهولة رميها"),
     ("clock", "الساعة (Clock)", True, "أحد أكثر العناصر المهملة في ماين كرافت"),
+    ("goat_horn", "قرن الماعز (Goat Horn)", False, "يصدر صوتاً رهيباً فقط بدون أي أثر في اللعب"),
+    ("amethyst_shard", "شظية الأميثيست (Amethyst)", True, "صوتها الكريستالي مميز واستخدامها محدود جداً"),
+    ("feather", "الريشة (Feather)", True, "خفيفة وموجودة بكثرة وتُنسى بعد صناعة الأسهم"),
+    ("slime_ball", "كرة السلايم (Slimeball)", True, "مرتبطة بالارتداد واللزوجة ولم تُستغل كأداة يدوية"),
+    ("honeycomb", "قرص العسل (Honeycomb)", False, "مادة طبيعية مهملة بعد تشميع النحاس"),
+    ("glow_ink_sac", "حبر متوهج (Glow Ink Sac)", False, "يلمع في الظلام ويمكن تحويله لأداة كشف وقتال"),
+    ("phantom_membrane", "غشاء الفانتوم (Phantom Membrane)", False, "نادر ولا يُستخدم إلا لإصلاح الإليترا"),
+    ("nautilus_shell", "صدفة النوتيلوس (Nautilus Shell)", True, "نادرة جداً وتُنسى بعد صناعة الـ Conduit"),
+    ("copper_ingot", "سبيكة النحاس (Copper Ingot)", True, "موجودة بكميات ضخمة في الكهوف وتحتاج استخداماً مثيراً"),
+    ("flint", "الصوّان (Flint)", False, "يتراكم في الصناديق بعد استخراج الحصى"),
+    ("bone", "العظم (Bone)", False, "يُستخدم لترويض الذئاب أو السماد فقط"),
+    ("string", "الخيط (String)", False, "متوفر بكثرة ويمكن تحويله لفخاخ وحبال فيزيائية"),
+    ("torch", "المشعل (Torch)", False, "أول عنصر يصنعه كل لاعب ويمكن منحه حركة ذكية"),
 ]
 
 VANILLA_ACTIONS = [
@@ -209,6 +222,29 @@ VANILLA_ACTIONS = [
     ("echo", "يرسل موجة صدى تكشف", "ترسل موجة صدى تكشف", "حتى من خلف الجدران", "دسم", ("mobs", "players", "sound", "small_mobs")),
     ("swap", "يبدّل مكانك فوراً مع", "تبدّل مكانك فوراً مع", "عند التفعيل", "خفيف", ("mobs", "players", "small_mobs")),
     ("float", "يرفع ويطفو بـ", "ترفع وتطفو بـ", "فوق الأرض ببطء", "خفيف", ("mobs", "players", "drops", "small_mobs")),
+    ("shield", "يصنع درعاً مؤقتاً ضد", "تصنع درعاً مؤقتاً ضد", "لثلاث ثوانٍ", "خفيف", ("projectiles", "explosions", "mobs")),
+    ("blind", "يُربك ويُعمي", "تُربك وتُعمي", "بوميض سريع", "خفيف", ("mobs", "players")),
+    ("ignite", "يشعل موجة حرارية نحو", "تشعل موجة حرارية نحو", "بشرارات واضحة", "خفيف", ("mobs", "blocks", "drops")),
+    ("link", "يربط طاقتك مع", "تربط طاقتك مع", "بخط ضوئي حي", "دسم", ("mobs", "players", "blocks")),
+    ("gravity", "يعكس الجاذبية حول", "تعكس الجاذبية حول", "للحظات مثيرة", "دسم", ("mobs", "players", "drops", "projectiles")),
+    ("calm", "يهدّئ ويمنع عدوانية", "تهدّئ وتمنع عدوانية", "مؤقتاً في محيطك", "خفيف", ("mobs", "small_mobs")),
+]
+
+VANILLA_CONDITIONS = [
+    ("always", ""),
+    ("storm", "عند هطول المطر أو العاصفة"),
+    ("caves", "تحت الأرض داخل الكهوف"),
+    ("low_hp", "عندما تنخفض صحتك عن 4 قلوب"),
+    ("dark", "في الظلام الدامس فقط"),
+    ("air", "أثناء القفز أو السقوط من ارتفاع"),
+    ("nether", "بقوة مضاعفة داخل النذر أو الإند"),
+    ("crowd", "عندما يحاصرك أكثر من وحشين"),
+    ("xp_cost", "بتكلفة 1 XP فقط"),
+    ("speed", "بمدى يزداد كلما زادت سرعتك"),
+    ("redstone", "مع إمكانية تفعيلها بالريدستون"),
+    ("night", "بقوة إضافية في الليل"),
+    ("offhand", "حتى أثناء حملها في اليد الثانية (Offhand)"),
+    ("perfect", "بدون استهلاك المتانة عند التوقيت المثالي"),
 ]
 
 VANILLA_TARGETS = {
@@ -516,6 +552,12 @@ GAMEPLAY_TRIGGERS = {
     "echo": "بإصدار نبضة صوتية تُظهر مخطط الأهداف (Glowing) لـ 4 ثوانٍ",
     "swap": "بالتصويب على الهدف والضغط مع Shift (تبديل فوري مع صوت Ender)",
     "float": "أثناء السقوط أو القفز المزدوج (طفو هادئ مع جزيئات)",
+    "shield": "بالضغط المستمر لإنشاء حاجز ضوئي مؤقت",
+    "blind": "بإطلاق وميض مفاجئ يشتّت انتباه الأعداء لثانيتين",
+    "ignite": "بضغطة مشحونة تُطلق شرارة حرارية مستقيمة",
+    "link": "بالنقر على الهدف لإنشاء رابط طاقة مرئي بينكما",
+    "gravity": "بتفعيل نبضة عكس الجاذبية في دائرة 5 بلوكات",
+    "calm": "بإصدار نغمة هادئة توقف هجوم الموبز حولك لـ 5 ثوانٍ",
 }
 
 
@@ -867,11 +909,15 @@ def _weighted_choice(entries: list[tuple], weights_map: dict[str, int]):
     return random.choices(entries, weights=weights, k=1)[0]
 
 
-def _compose_arabic_idea(item_ar: str, is_fem: bool, verb_m: str, verb_f: str, suffix: str, tgt_ar: str) -> str:
+def _compose_arabic_idea(
+    item_ar: str, is_fem: bool, verb_m: str, verb_f: str, suffix: str, tgt_ar: str, cond_ar: str = ""
+) -> str:
     verb = verb_f if is_fem else verb_m
     if verb.endswith("بـ"):
-        return f"{item_ar} {verb}{tgt_ar} {suffix}"
-    return f"{item_ar} {verb} {tgt_ar} {suffix}"
+        base = f"{item_ar} {verb}{tgt_ar} {suffix}"
+    else:
+        base = f"{item_ar} {verb} {tgt_ar} {suffix}"
+    return f"{base} — {cond_ar}" if cond_ar else base
 
 
 def generate_vanilla_combo_idea(seen: set[str], weights: dict, avoid_text: str = "") -> dict:
@@ -886,12 +932,15 @@ def generate_vanilla_combo_idea(seen: set[str], weights: dict, avoid_text: str =
         act_key, verb_m, verb_f, suffix, weight_tag, compat_targets = _weighted_choice(VANILLA_ACTIONS, act_w)
         tgt_key = random.choice(compat_targets)
         tgt_ar = VANILLA_TARGETS[tgt_key]
-        combo_id = f"combo:{item_key}:{act_key}:{tgt_key}"
+        cond_key, cond_ar = random.choice(VANILLA_CONDITIONS)
+        combo_id = f"combo:{item_key}:{act_key}:{tgt_key}:{cond_key}"
         if combo_id not in seen and combo_id not in picked_ids:
             picked_ids.add(combo_id)
-            fn_ar = _compose_arabic_idea(item_ar, is_fem, verb_m, verb_f, suffix, tgt_ar)
+            fn_ar = _compose_arabic_idea(item_ar, is_fem, verb_m, verb_f, suffix, tgt_ar, cond_ar)
             score, conf = ai.score_candidate(
-                [f"item:{item_key}", f"act:{act_key}", f"tgt:{tgt_key}"], fn_ar, avoid_text=avoid_text
+                [f"item:{item_key}", f"act:{act_key}", f"tgt:{tgt_key}", f"cond:{cond_key}"],
+                fn_ar,
+                avoid_text=avoid_text,
             )
             candidates.append(
                 {
@@ -918,12 +967,15 @@ def generate_vanilla_combo_idea(seen: set[str], weights: dict, avoid_text: str =
     act_key, verb_m, verb_f, suffix, weight_tag, compat_targets = random.choice(VANILLA_ACTIONS)
     tgt_key = random.choice(compat_targets)
     tgt_ar = VANILLA_TARGETS[tgt_key]
-    fn_ar = _compose_arabic_idea(item_ar, is_fem, verb_m, verb_f, suffix, tgt_ar)
+    cond_key, cond_ar = random.choice(VANILLA_CONDITIONS)
+    fn_ar = _compose_arabic_idea(item_ar, is_fem, verb_m, verb_f, suffix, tgt_ar, cond_ar)
     score, conf = ai.score_candidate(
-        [f"item:{item_key}", f"act:{act_key}", f"tgt:{tgt_key}"], fn_ar, avoid_text=avoid_text
+        [f"item:{item_key}", f"act:{act_key}", f"tgt:{tgt_key}", f"cond:{cond_key}"],
+        fn_ar,
+        avoid_text=avoid_text,
     )
     return {
-        "id": f"combo:{item_key}:{act_key}:{tgt_key}:{int(time.time())}",
+        "id": f"combo:{item_key}:{act_key}:{tgt_key}:{cond_key}:{int(time.time())}",
         "item_key": item_key,
         "action_key": act_key,
         "item_ar": item_ar,
