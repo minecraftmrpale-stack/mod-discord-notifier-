@@ -10,7 +10,7 @@ IDEA_INTERVAL_S = int(os.environ.get("IDEA_INTERVAL_S", "7200"))  # 2 hours
 VOCAB_INTERVAL_S = int(os.environ.get("VOCAB_INTERVAL_S", "60"))  # 1 new Arabic/Saudi word every minute
 PORT = int(os.environ.get("PORT", "8000"))
 
-STATUS = {"started_at": time.time(), "checks": 0, "last_idea": "", "arabic_words": 0, "last_word": "", "last_error": ""}
+STATUS = {"started_at": time.time(), "checks": 0, "last_idea": "", "arabic_words": 0, "total_words": 0, "last_word": "", "last_error": ""}
 
 
 class HealthHandler(BaseHTTPRequestHandler):
@@ -19,12 +19,18 @@ class HealthHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/plain; charset=utf-8")
         self.end_headers()
         uptime = int(time.time() - STATUS["started_at"])
+        evo_now = ig.load_evolution()
+        ar_cnt = len(evo_now.get("arabic_vocab") or {})
+        tot_cnt = ig.get_total_vocab_count(evo_now)
+        STATUS["arabic_words"] = ar_cnt
+        STATUS["total_words"] = tot_cnt
         body = (
             f"OK\n"
             f"uptime_s={uptime}\n"
             f"checks={STATUS['checks']}\n"
             f"last_idea={STATUS['last_idea']}\n"
-            f"arabic_words={STATUS['arabic_words']}\n"
+            f"arabic_words={ar_cnt}\n"
+            f"total_words={tot_cnt}\n"
             f"last_word={STATUS['last_word']}\n"
             f"last_error={STATUS['last_error']}\n"
         )
