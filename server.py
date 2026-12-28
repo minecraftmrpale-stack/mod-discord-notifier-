@@ -7,9 +7,10 @@ import idea_generator as ig
 
 POLL_INTERVAL_S = int(os.environ.get("POLL_INTERVAL_S", "8"))
 IDEA_INTERVAL_S = int(os.environ.get("IDEA_INTERVAL_S", "7200"))  # 2 hours
+VOCAB_INTERVAL_S = int(os.environ.get("VOCAB_INTERVAL_S", "60"))  # 1 new Arabic/Saudi word every minute
 PORT = int(os.environ.get("PORT", "8000"))
 
-STATUS = {"started_at": time.time(), "checks": 0, "last_idea": "", "last_error": ""}
+STATUS = {"started_at": time.time(), "checks": 0, "last_idea": "", "arabic_words": 0, "last_word": "", "last_error": ""}
 
 
 class HealthHandler(BaseHTTPRequestHandler):
@@ -23,6 +24,8 @@ class HealthHandler(BaseHTTPRequestHandler):
             f"uptime_s={uptime}\n"
             f"checks={STATUS['checks']}\n"
             f"last_idea={STATUS['last_idea']}\n"
+            f"arabic_words={STATUS['arabic_words']}\n"
+            f"last_word={STATUS['last_word']}\n"
             f"last_error={STATUS['last_error']}\n"
         )
         self.wfile.write(body.encode("utf-8"))
@@ -40,10 +43,12 @@ def bot_loop():
     state = ig.load_state()
     seen = set(state.get("seen_ids", []))
     STATUS["last_idea"] = state.get("last_idea_title", "")
+    STATUS["arabic_words"] = len((ig.load_evolution().get("arabic_vocab") or {}))
     last_idea_at = time.time()
+    last_vocab_at = 0.0
 
     print(
-        f"[Koyeb] Starting 24/7 loop: poll every {POLL_INTERVAL_S}s, new idea every {IDEA_INTERVAL_S}s",
+        f"[Koyeb] Starting 24/7 loop: poll every {POLL_INTERVAL_S}s, new idea every {IDEA_INTERVAL_S}s, vocab every {VOCAB_INTERVAL_S}s",
         flush=True,
     )
 
@@ -80,6 +85,15 @@ def bot_loop():
                     STATUS["last_idea"] = pack["title"]
                     last_idea_at = time.time()
                     print(f"[Koyeb] Scheduled 3-idea pack posted: {pack['title']}", flush=True)
+
+            if time.time() - last_vocab_at >= VOCAB_INTERVAL_S:
+                learned = ig.learn_arabic_or_saudi_word()
+                last_vocab_at = time.time()
+                if learned:
+                    w, m = learned
+                    STATUS["last_word"] = f"{w}: {m}"
+                    STATUS["arabic_words"] = len((ig.load_evolution().get("arabic_vocab") or {}))
+                    print(f"[Vocab/1m] Learned Arabic/Saudi word: {w} -> {m} (total={STATUS['arabic_words']})", flush=True)
 
             STATUS["last_error"] = ""
         except Exception as exc:
