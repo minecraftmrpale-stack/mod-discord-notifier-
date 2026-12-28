@@ -26,8 +26,43 @@ EVO_BOUNDS = {
     "max_learned_banned": 25,
     "max_log_entries": 30,
     "max_vocab": 120,
+    "max_arabic_vocab": 200,
     "allowed_sorts": ("updated", "follows", "newest"),
 }
+
+SAUDI_DIALECT_POOL = [
+    ("كفو", "قدّها وتستاهل المدح (سعودي)"),
+    ("أبشر بعزّك", "طلباتك أوامر ولا يهمك (سعودي)"),
+    ("فخم", "رائع جداً وذو جودة عالية (سعودي)"),
+    ("صامل", "ثابت ومستمر بدون تراجع (سعودي)"),
+    ("سنافي", "شهم ونشيط ويفزع بسرعة (سعودي)"),
+    ("متكتك", "مرتّب ومخطّط بذكاء ودقة (سعودي)"),
+    ("ولا غلطة", "متقن 100% بدون أي عيب (سعودي)"),
+    ("يا ساتر", "تعبير عن الدهشة أو الحماس (سعودي)"),
+    ("شغل نظيف", "عمل احترافي ومرتّب جداً (سعودي)"),
+    ("وش السالفة", "ما القصة أو ما الذي يحدث؟ (سعودي)"),
+    ("تكفى", "رجاء حار من القلب (سعودي)"),
+    ("رايق", "هادئ وممتع ومزاجه جميل (سعودي)"),
+    ("على راسي", "بكل سرور وتقدير (سعودي)"),
+    ("فالك التوفيق", "أتمنى لك النجاح والتوفيق (سعودي)"),
+    ("عزّ الله", "تأكيد قوي على صحة الكلام (سعودي)"),
+    ("ما قصّرت", "شكراً لأنك قدّمت أفضل ما عندك (سعودي)"),
+    ("ذيب", "ذكي وشجاع وسريع البديهة (سعودي)"),
+    ("يا طويل العمر", "أسلوب احترام وترحيب سعودي راقٍ"),
+    ("خرافي", "مدهش يفوق التوقعات (عربي/سعودي)"),
+    ("طازج", "جديد للتو ولم يُستهلك بعد (عربي)"),
+    ("مضبوط", "صحيح ومتوازن تماماً (سعودي)"),
+    ("حماس", "طاقة عالية وشغف للعمل (عربي)"),
+    ("إبداع", "ابتكار شيء جديد ومختلف (عربي)"),
+    ("أصيل", "حقيقي غير مقلّد (عربي)"),
+    ("جوهرة", "شيء نادر وثمين جداً (عربي)"),
+    ("تحدّي", "اختبار ممتع للقدرات (عربي)"),
+    ("انطلاقة", "بداية قوية وسريعة (عربي)"),
+    ("تحفة", "عمل فني مميز ومتقن (عربي)"),
+    ("نخبة", "الأفضل بين الجميع (عربي)"),
+    ("سلس", "سهل وبسيط بدون تعقيد (عربي)"),
+]
+
 
 VOCAB_STOPWORDS = {
     "this", "that", "with", "from", "your", "have", "will", "into", "more", "some",
@@ -326,6 +361,7 @@ def load_evolution() -> dict:
         "target_weights": {},
         "learned_banned_tags": [],
         "learned_vocab": {},
+        "arabic_vocab": {},
         "evolution_log": ["Gen 1: Initial Villager Brain."],
     }
     if os.path.exists(EVOLUTION_FILE):
@@ -372,8 +408,56 @@ def _enforce_evolution_bounds(evo: dict) -> dict:
         evo["learned_vocab"] = {str(k).lower(): str(v) for k, v in vocab_items if k and v}
     else:
         evo["learned_vocab"] = {}
+    raw_ar = evo.get("arabic_vocab") or {}
+    if isinstance(raw_ar, dict):
+        ar_items = list(raw_ar.items())[-EVO_BOUNDS["max_arabic_vocab"] :]
+        evo["arabic_vocab"] = {str(k).strip(): str(v).strip() for k, v in ar_items if k and v}
+    else:
+        evo["arabic_vocab"] = {}
     evo["evolution_log"] = list(evo.get("evolution_log") or [])[-EVO_BOUNDS["max_log_entries"] :]
     return evo
+
+
+def learn_arabic_or_saudi_word() -> tuple[str, str] | None:
+    evo = load_evolution()
+    ar_vocab = evo.setdefault("arabic_vocab", {})
+
+    unseen_saudi = [(w, m) for w, m in SAUDI_DIALECT_POOL if w not in ar_vocab]
+    if unseen_saudi and random.random() < 0.55:
+        word, meaning = random.choice(unseen_saudi)
+        ar_vocab[word] = meaning
+        save_evolution(evo)
+        return word, meaning
+
+    try:
+        data = _get_json("https://ar.wikipedia.org/api/rest_v1/page/random/summary", timeout=12)
+        title = (data.get("title") or "").strip()
+        desc = (data.get("description") or "").strip()
+        if not desc:
+            extract = (data.get("extract") or "").strip()
+            desc = extract.split(".")[0][:85].strip() if extract else ""
+        if title and desc and len(title) <= 35 and title not in ar_vocab and _is_mostly_arabic(title):
+            ar_vocab[title] = desc[:100]
+            save_evolution(evo)
+            return title, desc[:100]
+    except Exception as exc:
+        print(f"[ArWiki] Warning: {exc}", file=sys.stderr)
+
+    if unseen_saudi:
+        word, meaning = random.choice(unseen_saudi)
+        ar_vocab[word] = meaning
+        save_evolution(evo)
+        return word, meaning
+
+    return None
+
+
+def pick_arabic_saudi_spark(evo: dict) -> tuple[str, str] | None:
+    ar_vocab = evo.get("arabic_vocab") or {}
+    if not ar_vocab:
+        return None
+    w = random.choice(list(ar_vocab.keys()))
+    return w, ar_vocab[w]
 
 
 def learn_words_from_text(text: str, max_new: int = 2) -> list[tuple[str, str]]:
@@ -951,6 +1035,11 @@ def post_idea_pack_with_poll(pack: dict) -> tuple[int, str]:
         )
 
     evo = load_evolution()
+    total_words = len(evo.get("learned_vocab", {})) + len(evo.get("arabic_vocab", {}))
+    ar_spark = pick_arabic_saudi_spark(evo)
+    if ar_spark:
+        ar_w, ar_desc = ar_spark
+        desc_lines.append(f"\n🇸🇦 **كلمة عربية/سعودية تعلّمها القروي:** «**{ar_w}**» — _{ar_desc}_")
     reused_word = pick_learned_word_spark(evo)
     if reused_word:
         en_w, ar_m = reused_word
@@ -961,7 +1050,7 @@ def post_idea_pack_with_poll(pack: dict) -> tuple[int, str]:
     newly_learned = list(gem.get("newly_learned") or []) + list((wiki or {}).get("newly_learned") or [])
     if newly_learned:
         pairs = " • ".join(f"`{w}` = **{m}**" for w, m in newly_learned)
-        desc_lines.append(f"📖 **تعلّم اليوم:** {pairs} *(قاموس القروي: `{len(evo.get('learned_vocab', {}))}` كلمة)*")
+        desc_lines.append(f"📖 **تعلّم اليوم:** {pairs} *(قاموس القروي: `{total_words}` كلمة)*")
 
     deduction = (pack.get("deduction") or "").strip()
     if deduction:
@@ -980,7 +1069,7 @@ def post_idea_pack_with_poll(pack: dict) -> tuple[int, str]:
         "description": "\n".join(desc_lines)[:4096],
         "color": 0x10B981,
         "footer": {
-            "text": f"قروي مستعبد • 🧬 الجيل #{evo['generation']} • 📚 {len(evo.get('learned_vocab', {}))} كلمة • {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}"
+            "text": f"قروي مستعبد • 🧬 الجيل #{evo['generation']} • 📚 {total_words} كلمة • {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}"
         },
     }
     if gem.get("url"):
