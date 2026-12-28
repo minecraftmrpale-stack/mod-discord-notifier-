@@ -2,6 +2,7 @@ import json
 import os
 import random
 import sys
+import time
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
@@ -246,7 +247,6 @@ def post_vote_summary(idea_title: str, counts: dict[int, int]) -> int:
 
 
 def check_and_handle_skip_vote(state: dict) -> bool:
-    """Checks if the previous poll got a 'Skip' vote (answer_id 6). If so, deletes the old message."""
     last_msg_id, counts = fetch_last_poll_counts(state)
     if not last_msg_id or counts is None:
         return False
@@ -319,46 +319,70 @@ def post_idea_with_poll(idea: dict) -> tuple[int, str]:
         return resp.status, msg_id
 
 
+def run_check_votes(state: dict, seen: set[str]) -> bool:
+    last_msg_id, counts = fetch_last_poll_counts(state)
+    if not last_msg_id or counts is None:
+        print("[PollCheck] No previous poll message to check.")
+        return False
+
+    if counts.get(6, 0) > 0:
+        print(f"[PollCheck] Skip vote detected ({counts.get(6)}) — deleting & posting a new idea.")
+        delete_webhook_message(last_msg_id)
+        idea = pick_idea(seen)
+        status, new_msg_id = post_idea_with_poll(idea)
+        if status in (200, 204):
+            state.setdefault("seen_ids", []).append(idea["id"])
+            if new_msg_id:
+                state["last_message_id"] = new_msg_id
+            state["last_idea_title"] = idea["title"]
+            state["last_reported_votes"] = 0
+            save_state(state)
+            print(f"Replaced skipped idea with: {idea['title']} ({idea['id']}) msg_id={new_msg_id}")
+            return True
+        print(f"Unexpected Discord status: {status}", file=sys.stderr)
+        return False
+
+    total_pos = sum(v for k, v in counts.items() if k in range(1, 6))
+    prev_reported = int(state.get("last_reported_votes") or 0)
+    if total_pos > prev_reported:
+        status = post_vote_summary(state.get("last_idea_title", ""), counts)
+        if status in (200, 204):
+            state["last_reported_votes"] = total_pos
+            save_state(state)
+            print(f"[PollCheck] Posted vote update (total={total_pos}).")
+            return True
+
+    print(f"[PollCheck] No new votes (total={total_pos}, skip=0).")
+    return False
+
+
 def main() -> int:
     dry_run = "--dry-run" in sys.argv
     check_votes_only = "--check-votes" in sys.argv
+    watch_mode = "--watch" in sys.argv
     state = load_state()
     seen = set(state.get("seen_ids", []))
 
-    if check_votes_only:
-        last_msg_id, counts = fetch_last_poll_counts(state)
-        if not last_msg_id or counts is None:
-            print("[PollCheck] No previous poll message to check.")
-            return 0
-
-        if counts.get(6, 0) > 0:
-            print(f"[PollCheck] Skip vote detected ({counts.get(6)}) — deleting & posting a new idea.")
-            delete_webhook_message(last_msg_id)
-            idea = pick_idea(seen)
-            status, new_msg_id = post_idea_with_poll(idea)
-            if status in (200, 204):
-                state.setdefault("seen_ids", []).append(idea["id"])
-                if new_msg_id:
-                    state["last_message_id"] = new_msg_id
-                state["last_idea_title"] = idea["title"]
-                state["last_reported_votes"] = 0
-                save_state(state)
-                print(f"Replaced skipped idea with: {idea['title']} ({idea['id']}) msg_id={new_msg_id}")
+    if watch_mode:
+        interval_s = 10
+        duration_s = 240
+        deadline = time.time() + duration_s
+        checks = 0
+        print(f"[Watch] Polling Discord every {interval_s}s for up to {duration_s}s...")
+        while True:
+            checks += 1
+            updated = run_check_votes(state, seen)
+            if updated:
+                print(f"[Watch] Action taken on check #{checks} — exiting to persist state.")
                 return 0
-            print(f"Unexpected Discord status: {status}", file=sys.stderr)
-            return 1
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                print(f"[Watch] Finished {checks} checks with no new votes/skips.")
+                return 0
+            time.sleep(min(interval_s, remaining))
 
-        total_pos = sum(v for k, v in counts.items() if k in range(1, 6))
-        prev_reported = int(state.get("last_reported_votes") or 0)
-        if total_pos > prev_reported:
-            status = post_vote_summary(state.get("last_idea_title", ""), counts)
-            if status in (200, 204):
-                state["last_reported_votes"] = total_pos
-                save_state(state)
-                print(f"[PollCheck] Posted vote update (total={total_pos}).")
-            return 0
-
-        print(f"[PollCheck] No new votes (total={total_pos}, skip=0).")
+    if check_votes_only:
+        run_check_votes(state, seen)
         return 0
 
     if not dry_run:
