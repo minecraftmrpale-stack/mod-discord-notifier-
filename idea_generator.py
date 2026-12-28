@@ -56,6 +56,15 @@ FALLBACK_IDEAS = [
     },
 ]
 
+POLL_LABELS = {
+    1: "🔥 فكرة نارية — اصنعها!",
+    2: "💎 مبتكرة وغير مستهلكة",
+    3: "🎥 تصلح لفيديو يوتيوب",
+    4: "🎮 أريد تجربتها الآن",
+    5: "🛠️ تحتاج تعديل/تطوير",
+    6: "⏭️ مرّر — أريد فكرة أخرى",
+}
+
 
 def _get_json(url: str, timeout: int = 15):
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/json"})
@@ -180,11 +189,10 @@ def _webhook_message_url(webhook_url: str, message_id: str) -> str:
     return f"{base}/messages/{message_id}"
 
 
-def check_and_handle_skip_vote(state: dict) -> bool:
-    """Checks if the previous poll got a 'Skip' vote (answer_id 6). If so, deletes the old message."""
+def fetch_last_poll_counts(state: dict) -> tuple[str, dict[int, int]] | tuple[None, None]:
     last_msg_id = (state.get("last_message_id") or "").strip()
     if not last_msg_id or not WEBHOOK_URL:
-        return False
+        return None, None
 
     msg_url = _webhook_message_url(WEBHOOK_URL, last_msg_id)
     try:
@@ -192,27 +200,62 @@ def check_and_handle_skip_vote(state: dict) -> bool:
         with urllib.request.urlopen(req, timeout=15) as resp:
             msg = json.loads(resp.read().decode("utf-8"))
     except Exception as exc:
-        print(f"[SkipCheck] Could not inspect previous message: {exc}", file=sys.stderr)
-        return False
+        print(f"[PollCheck] Could not inspect previous message: {exc}", file=sys.stderr)
+        return None, None
 
     results = (msg.get("poll") or {}).get("results") or {}
-    answer_counts = results.get("answer_counts") or []
-    skip_votes = 0
-    for entry in answer_counts:
-        if entry.get("id") == 6:
-            skip_votes = int(entry.get("count") or 0)
-            break
+    counts: dict[int, int] = {}
+    for entry in results.get("answer_counts") or []:
+        ans_id = entry.get("id")
+        if ans_id is not None:
+            counts[int(ans_id)] = int(entry.get("count") or 0)
+    return last_msg_id, counts
 
+
+def delete_webhook_message(message_id: str) -> None:
+    msg_url = _webhook_message_url(WEBHOOK_URL, message_id)
+    try:
+        del_req = urllib.request.Request(msg_url, headers={"User-Agent": UA}, method="DELETE")
+        with urllib.request.urlopen(del_req, timeout=15):
+            print(f"[SkipCheck] Deleted skipped message {message_id}.")
+    except Exception as exc:
+        print(f"[SkipCheck] Could not delete skipped message: {exc}", file=sys.stderr)
+
+
+def post_vote_summary(idea_title: str, counts: dict[int, int]) -> int:
+    positive = {k: v for k, v in counts.items() if k in range(1, 6) and v > 0}
+    total = sum(positive.values())
+    if total == 0:
+        return 0
+    top_id = max(positive, key=lambda k: positive[k])
+    lines = [f"📊 **تحديث التصويت على فكرة:** {idea_title or 'آخر فكرة'}"]
+    for k, v in sorted(positive.items(), key=lambda x: -x[1]):
+        lines.append(f"- {POLL_LABELS.get(k, str(k))}: **{v}**")
+    lines.append(f"\n🏆 **الأكثر تصويتاً الآن:** {POLL_LABELS.get(top_id, '')}")
+
+    payload = {"content": "\n".join(lines)[:2000]}
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        WEBHOOK_URL,
+        data=data,
+        headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        return resp.status
+
+
+def check_and_handle_skip_vote(state: dict) -> bool:
+    """Checks if the previous poll got a 'Skip' vote (answer_id 6). If so, deletes the old message."""
+    last_msg_id, counts = fetch_last_poll_counts(state)
+    if not last_msg_id or counts is None:
+        return False
+
+    skip_votes = counts.get(6, 0)
     if skip_votes > 0:
         print(f"[SkipCheck] Previous idea received {skip_votes} skip vote(s) — replacing it.")
-        try:
-            del_req = urllib.request.Request(msg_url, headers={"User-Agent": UA}, method="DELETE")
-            with urllib.request.urlopen(del_req, timeout=15):
-                print(f"[SkipCheck] Deleted skipped message {last_msg_id}.")
-        except Exception as exc:
-            print(f"[SkipCheck] Could not delete skipped message: {exc}", file=sys.stderr)
+        delete_webhook_message(last_msg_id)
         return True
-
     return False
 
 
@@ -278,8 +321,45 @@ def post_idea_with_poll(idea: dict) -> tuple[int, str]:
 
 def main() -> int:
     dry_run = "--dry-run" in sys.argv
+    check_votes_only = "--check-votes" in sys.argv
     state = load_state()
     seen = set(state.get("seen_ids", []))
+
+    if check_votes_only:
+        last_msg_id, counts = fetch_last_poll_counts(state)
+        if not last_msg_id or counts is None:
+            print("[PollCheck] No previous poll message to check.")
+            return 0
+
+        if counts.get(6, 0) > 0:
+            print(f"[PollCheck] Skip vote detected ({counts.get(6)}) — deleting & posting a new idea.")
+            delete_webhook_message(last_msg_id)
+            idea = pick_idea(seen)
+            status, new_msg_id = post_idea_with_poll(idea)
+            if status in (200, 204):
+                state.setdefault("seen_ids", []).append(idea["id"])
+                if new_msg_id:
+                    state["last_message_id"] = new_msg_id
+                state["last_idea_title"] = idea["title"]
+                state["last_reported_votes"] = 0
+                save_state(state)
+                print(f"Replaced skipped idea with: {idea['title']} ({idea['id']}) msg_id={new_msg_id}")
+                return 0
+            print(f"Unexpected Discord status: {status}", file=sys.stderr)
+            return 1
+
+        total_pos = sum(v for k, v in counts.items() if k in range(1, 6))
+        prev_reported = int(state.get("last_reported_votes") or 0)
+        if total_pos > prev_reported:
+            status = post_vote_summary(state.get("last_idea_title", ""), counts)
+            if status in (200, 204):
+                state["last_reported_votes"] = total_pos
+                save_state(state)
+                print(f"[PollCheck] Posted vote update (total={total_pos}).")
+            return 0
+
+        print(f"[PollCheck] No new votes (total={total_pos}, skip=0).")
+        return 0
 
     if not dry_run:
         check_and_handle_skip_vote(state)
@@ -294,6 +374,8 @@ def main() -> int:
         state.setdefault("seen_ids", []).append(idea["id"])
         if msg_id:
             state["last_message_id"] = msg_id
+        state["last_idea_title"] = idea["title"]
+        state["last_reported_votes"] = 0
         save_state(state)
         print(f"Posted idea: {idea['title']} ({idea['id']}) msg_id={msg_id}")
         return 0
