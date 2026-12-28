@@ -1,0 +1,250 @@
+import json
+import os
+import random
+import sys
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+
+WEBHOOK_URL = os.environ.get("IDEA_WEBHOOK_URL") or os.environ.get("DISCORD_WEBHOOK_URL", "")
+WEBHOOK_URL = WEBHOOK_URL.strip()
+STATE_FILE = "idea_state.json"
+
+UA = "idea-generator-bot/1.0 (GitHub Actions)"
+
+CREATIVE_TWISTS = [
+    "حوّل الفكرة إلى مود بسيط وممتع يغيّر أسلوب اللعب من أول دقيقة.",
+    "ادمجها مع نظام مكافآت/تحدي يجعل اللاعبين يتنافسون عليها.",
+    "اجعلها تعمل بآلية غير متوقعة تفاجئ اللاعب عند الاستخدام الأول.",
+    "اربطها بعالم النذر أو الإند لتعطي سبباً جديداً للاستكشاف.",
+    "صمّمها كـ فيديو تحدٍ قصير (Short) يجذب المشاهدين من أول 3 ثوانٍ.",
+    "أضف نسخة Hardcore منها ترفع مستوى المخاطرة والمتعة.",
+]
+
+FALLBACK_IDEAS = [
+    {
+        "id": "fb:gravity-shoes",
+        "source": "Curated Spark",
+        "title": "أحذية تعكس الجاذبية عند القفز المزدوج",
+        "summary": "ميكانيك يغيّر طريقة استكشاف الكهوف والمباني بالكامل — فكرة بصرية رهيبة وممتعة.",
+        "url": "",
+        "category": "فكرة مود / فيديو",
+    },
+    {
+        "id": "fb:echo-memory",
+        "source": "Curated Spark",
+        "title": "موب يقلّد آخر صوت أو حركة فعلها اللاعب",
+        "summary": "كائن غامض يتعلم من تصرفاتك ويخلق لحظات مرعبة ومضحكة غير متكررة.",
+        "url": "",
+        "category": "فكرة مود غير مستهلكة",
+    },
+    {
+        "id": "fb:living-inventory",
+        "source": "Curated Spark",
+        "title": "شنطة حيّة تتغير قدراتها حسب البايوم",
+        "summary": "في الصحراء تحفظ الماء، في الجليد تجمّد العناصر، وفي النذر تحمي الأدوات من الحرق.",
+        "url": "",
+        "category": "فكرة مود مبتكرة",
+    },
+    {
+        "id": "fb:time-freeze-arrow",
+        "source": "Curated Spark",
+        "title": "سهم يجمّد الوقت داخل دائرة صغيرة لـ 4 ثوانٍ",
+        "summary": "يوقف الموبز والأسهم الأخرى في الهواء ويعطي لقطات سينمائية مذهلة.",
+        "url": "",
+        "category": "فكرة مود / Short",
+    },
+]
+
+
+def _get_json(url: str, timeout: int = 15):
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def fetch_modrinth_fresh_ideas() -> list[dict]:
+    ideas = []
+    # Mix newest (non-overused) and moderately followed (trending) mods
+    queries = [
+        ("newest", "Modrinth • أحدث الأفكار الصاعدة", 0),
+        ("follows", "Modrinth • رائج حالياً", random.choice([0, 20, 40])),
+    ]
+    for index_mode, source_label, offset in queries:
+        facets = urllib.parse.quote('[["project_type:mod"]]')
+        url = (
+            f"https://api.modrinth.com/v2/search"
+            f"?facets={facets}&index={index_mode}&limit=20&offset={offset}"
+        )
+        data = _get_json(url)
+        for hit in data.get("hits", []):
+            pid = (hit.get("project_id") or "").strip()
+            slug = (hit.get("slug") or pid).strip()
+            title = (hit.get("title") or "").strip()
+            desc = (hit.get("description") or "").strip()
+            downloads = int(hit.get("downloads") or 0)
+            if not pid or not title:
+                continue
+            # Prefer non-overused mods (not mega-popular classics)
+            if index_mode == "follows" and downloads > 250000:
+                continue
+            ideas.append(
+                {
+                    "id": f"mr:{pid}",
+                    "source": source_label,
+                    "title": title,
+                    "summary": desc[:500],
+                    "url": f"https://modrinth.com/mod/{slug}",
+                    "category": ", ".join((hit.get("categories") or [])[:3]) or "minecraft",
+                    "downloads": downloads,
+                    "icon_url": hit.get("icon_url"),
+                }
+            )
+    return ideas
+
+
+def fetch_hackernews_trend_ideas() -> list[dict]:
+    ideas = []
+    story_ids = _get_json("https://hacker-news.firebaseio.com/v0/topstories.json")[:20]
+    random.shuffle(story_ids)
+    for sid in story_ids[:6]:
+        try:
+            item = _get_json(f"https://hacker-news.firebaseio.com/v0/item/{sid}.json", timeout=10)
+            if not item or item.get("type") != "story":
+                continue
+            title = (item.get("title") or "").strip()
+            if not title:
+                continue
+            score = int(item.get("score") or 0)
+            ideas.append(
+                {
+                    "id": f"hn:{sid}",
+                    "source": f"Hacker News • ترند ({score} نقطة)",
+                    "title": title,
+                    "summary": "موضوع تقني/إبداعي رائج الآن — كيف تحوّله إلى محتوى أو فكرة مشروع مختلفة قبل غيرك؟",
+                    "url": item.get("url") or f"https://news.ycombinator.com/item?id={sid}",
+                    "category": "ترند عالمي",
+                }
+            )
+        except Exception:
+            continue
+    return ideas
+
+
+def load_state() -> dict:
+    if os.path.exists(STATE_FILE):
+        with open(STATE_FILE, "r", encoding="utf-8") as f:
+            content = f.read().strip()
+            if content:
+                return json.loads(content)
+    return {"seen_ids": []}
+
+
+def save_state(state: dict) -> None:
+    seen = state.get("seen_ids", [])
+    if len(seen) > 300:
+        state["seen_ids"] = seen[-300:]
+    with open(STATE_FILE, "w", encoding="utf-8") as f:
+        json.dump(state, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+
+
+def pick_idea(seen: set[str]) -> dict:
+    pool: list[dict] = []
+    try:
+        pool.extend(fetch_modrinth_fresh_ideas())
+    except Exception as exc:
+        print(f"[Modrinth] Warning: {exc}", file=sys.stderr)
+
+    if len(pool) < 5 or random.random() < 0.30:
+        try:
+            pool.extend(fetch_hackernews_trend_ideas())
+        except Exception as exc:
+            print(f"[HackerNews] Warning: {exc}", file=sys.stderr)
+
+    fresh = [idea for idea in pool if idea["id"] not in seen]
+    if fresh:
+        return random.choice(fresh)
+
+    fb_fresh = [idea for idea in FALLBACK_IDEAS if idea["id"] not in seen]
+    if fb_fresh:
+        return random.choice(fb_fresh)
+    return random.choice(FALLBACK_IDEAS)
+
+
+def post_idea_with_poll(idea: dict) -> int:
+    if not WEBHOOK_URL:
+        raise RuntimeError("IDEA_WEBHOOK_URL (or DISCORD_WEBHOOK_URL) is missing.")
+
+    twist = random.choice(CREATIVE_TWISTS)
+    desc_lines = [idea["summary"] or "فكرة جديدة تم رصدها الآن."]
+    if idea.get("downloads") is not None:
+        desc_lines.append(f"\n**التحميلات الحالية:** `{idea['downloads']:,}` *(غير مستهلكة!)*")
+    desc_lines.append(f"\n**التصنيف:** `{idea.get('category', 'general')}`")
+    desc_lines.append(f"\n✨ **اقتراح التطوير:** {twist}")
+
+    embed = {
+        "author": {"name": f"💡 {idea['source']}"[:256]},
+        "title": f"فكرة جديدة: {idea['title']}"[:256],
+        "description": "\n".join(desc_lines)[:4096],
+        "color": 0xF59E0B,
+        "footer": {
+            "text": f"idea generator • {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}"
+        },
+    }
+    if idea.get("url"):
+        embed["url"] = idea["url"]
+    if idea.get("icon_url"):
+        embed["thumbnail"] = {"url": idea["icon_url"]}
+
+    payload = {
+        "embeds": [embed],
+        "poll": {
+            "question": {"text": "ما رأيك في هذه الفكرة؟ اضغط للتصويت!"},
+            "answers": [
+                {"poll_media": {"text": "فكرة نارية — اصنعها!", "emoji": {"name": "🔥"}}},
+                {"poll_media": {"text": "مبتكرة وغير مستهلكة", "emoji": {"name": "💎"}}},
+                {"poll_media": {"text": "تصلح لفيديو يوتيوب", "emoji": {"name": "🎥"}}},
+                {"poll_media": {"text": "أريد تجربتها الآن", "emoji": {"name": "🎮"}}},
+                {"poll_media": {"text": "تحتاج تعديل/تطوير", "emoji": {"name": "🛠️"}}},
+                {"poll_media": {"text": "مرّر — أريد فكرة أخرى", "emoji": {"name": "⏭️"}}},
+            ],
+            "duration": 24,
+            "allow_multiselect": True,
+        },
+    }
+
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        WEBHOOK_URL,
+        data=data,
+        headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        return resp.status
+
+
+def main() -> int:
+    dry_run = "--dry-run" in sys.argv
+    state = load_state()
+    seen = set(state.get("seen_ids", []))
+
+    idea = pick_idea(seen)
+    if dry_run:
+        print(f"[DRY RUN] {idea['source']} | {idea['title']} | {idea.get('url', '')}")
+        return 0
+
+    status = post_idea_with_poll(idea)
+    if status in (200, 204):
+        state.setdefault("seen_ids", []).append(idea["id"])
+        save_state(state)
+        print(f"Posted idea: {idea['title']} ({idea['id']})")
+        return 0
+
+    print(f"Unexpected Discord status: {status}", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
