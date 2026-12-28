@@ -14,6 +14,19 @@ import villager_replies as vr
 WEBHOOK_URL = os.environ.get("IDEA_WEBHOOK_URL") or os.environ.get("DISCORD_WEBHOOK_URL", "")
 WEBHOOK_URL = WEBHOOK_URL.strip()
 STATE_FILE = "idea_state.json"
+EVOLUTION_FILE = "evolution_config.json"
+
+EVO_BOUNDS = {
+    "min_weight": 1,
+    "max_weight": 20,
+    "min_dl_floor": 50,
+    "min_dl_ceil": 2000,
+    "max_dl_floor": 10000,
+    "max_dl_ceil": 100000,
+    "max_learned_banned": 25,
+    "max_log_entries": 30,
+    "allowed_sorts": ("updated", "follows", "newest"),
+}
 
 UA = "idea-generator-bot/4.0 (https://github.com/minecraftmrpale-stack/mod-discord-notifier-)"
 
@@ -286,15 +299,145 @@ def fetch_modrinth_project_details(slug_or_id: str) -> tuple[str, str, str, str]
         return "", "", "", ""
 
 
-def _is_good_modrinth_hit(hit: dict) -> bool:
+def load_evolution() -> dict:
+    default = {
+        "generation": 1,
+        "total_positive_votes": 0,
+        "total_skips": 0,
+        "skip_streak": 0,
+        "modrinth_min_downloads": 50,
+        "modrinth_max_downloads": 50000,
+        "modrinth_sort_modes": ["updated", "follows"],
+        "item_weights": {},
+        "action_weights": {},
+        "target_weights": {},
+        "learned_banned_tags": [],
+        "evolution_log": ["Gen 1: Initial Villager Brain."],
+    }
+    if os.path.exists(EVOLUTION_FILE):
+        try:
+            with open(EVOLUTION_FILE, "r", encoding="utf-8") as f:
+                loaded = json.loads(f.read().strip() or "{}")
+            if isinstance(loaded, dict):
+                default.update(loaded)
+        except Exception as exc:
+            print(f"[Evolution] Warning reading {EVOLUTION_FILE}: {exc}", file=sys.stderr)
+    return _enforce_evolution_bounds(default)
+
+
+def _enforce_evolution_bounds(evo: dict) -> dict:
+    evo["generation"] = max(1, int(evo.get("generation") or 1))
+    evo["modrinth_min_downloads"] = max(
+        EVO_BOUNDS["min_dl_floor"],
+        min(EVO_BOUNDS["min_dl_ceil"], int(evo.get("modrinth_min_downloads") or 50)),
+    )
+    evo["modrinth_max_downloads"] = max(
+        EVO_BOUNDS["max_dl_floor"],
+        min(EVO_BOUNDS["max_dl_ceil"], int(evo.get("modrinth_max_downloads") or 50000)),
+    )
+    if evo["modrinth_min_downloads"] >= evo["modrinth_max_downloads"]:
+        evo["modrinth_min_downloads"] = 50
+        evo["modrinth_max_downloads"] = 50000
+
+    valid_sorts = [s for s in (evo.get("modrinth_sort_modes") or []) if s in EVO_BOUNDS["allowed_sorts"]]
+    evo["modrinth_sort_modes"] = valid_sorts or ["updated", "follows"]
+
+    for wkey in ("item_weights", "action_weights", "target_weights"):
+        raw_map = evo.get(wkey) or {}
+        evo[wkey] = {
+            str(k): max(EVO_BOUNDS["min_weight"], min(EVO_BOUNDS["max_weight"], int(v)))
+            for k, v in raw_map.items()
+        }
+
+    evo["learned_banned_tags"] = [str(x).lower() for x in (evo.get("learned_banned_tags") or [])][
+        : EVO_BOUNDS["max_learned_banned"]
+    ]
+    evo["evolution_log"] = list(evo.get("evolution_log") or [])[-EVO_BOUNDS["max_log_entries"] :]
+    return evo
+
+
+def save_evolution(evo: dict) -> None:
+    evo = _enforce_evolution_bounds(evo)
+    with open(EVOLUTION_FILE, "w", encoding="utf-8") as f:
+        json.dump(evo, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+
+
+def evolve_on_skip(state: dict) -> str:
+    evo = load_evolution()
+    evo["total_skips"] = int(evo.get("total_skips") or 0) + 1
+    evo["skip_streak"] = int(evo.get("skip_streak") or 0) + 1
+
+    last_combos = state.get("last_combos") or {}
+    for key in ("combo1", "combo2"):
+        c = last_combos.get(key) or {}
+        ik, ak = c.get("item_key"), c.get("action_key")
+        if ik and ik in evo["item_weights"]:
+            evo["item_weights"][ik] = max(EVO_BOUNDS["min_weight"], evo["item_weights"][ik] - 1)
+        if ak and ak in evo["action_weights"]:
+            evo["action_weights"][ak] = max(EVO_BOUNDS["min_weight"], evo["action_weights"][ak] - 1)
+
+    announcement = ""
+    if evo["skip_streak"] >= 3:
+        evo["generation"] += 1
+        evo["skip_streak"] = 0
+        old_min = evo["modrinth_min_downloads"]
+        new_min = 250 if old_min < 200 else (800 if old_min < 600 else 50)
+        evo["modrinth_min_downloads"] = new_min
+        sort_rotation = [["newest", "updated"], ["follows", "newest"], ["updated", "follows"]]
+        evo["modrinth_sort_modes"] = sort_rotation[evo["generation"] % len(sort_rotation)]
+        note = f"Gen {evo['generation']}: Adapted after 3 skips (min_dl={new_min}, sorts={evo['modrinth_sort_modes']})"
+        evo["evolution_log"].append(note)
+        announcement = (
+            f"🧬 **تطوّر القروي تلقائياً إلى الجيل #{evo['generation']}!**\n"
+            f"عدّل استراتيجية بحثه داخل الحدود الآمنة: `min_downloads={new_min}` | الترتيب: `{', '.join(evo['modrinth_sort_modes'])}`"
+        )
+
+    save_evolution(evo)
+    return announcement
+
+
+def evolve_on_positive_vote(state: dict, counts: dict[int, int]) -> str:
+    evo = load_evolution()
+    total_new = sum(v for k, v in counts.items() if k in range(1, 6))
+    evo["total_positive_votes"] = int(evo.get("total_positive_votes") or 0) + total_new
+    evo["skip_streak"] = 0
+
+    last_combos = state.get("last_combos") or {}
+    for ans_id, key in [(1, "combo1"), (2, "combo2")]:
+        votes = counts.get(ans_id, 0)
+        if votes > 0 and key in last_combos:
+            c = last_combos[key]
+            ik, ak = c.get("item_key"), c.get("action_key")
+            if ik:
+                evo["item_weights"][ik] = min(EVO_BOUNDS["max_weight"], int(evo["item_weights"].get(ik, 1)) + votes * 2)
+            if ak:
+                evo["action_weights"][ak] = min(EVO_BOUNDS["max_weight"], int(evo["action_weights"].get(ak, 1)) + votes * 2)
+
+    announcement = ""
+    if evo["total_positive_votes"] > 0 and evo["total_positive_votes"] % 5 == 0:
+        evo["generation"] += 1
+        note = f"Gen {evo['generation']}: Level-up after {evo['total_positive_votes']} positive votes!"
+        evo["evolution_log"].append(note)
+        announcement = f"🧬 **ارتقى القروي إلى الجيل #{evo['generation']}** بعد تعلّم ذوقكم من `{evo['total_positive_votes']}` صوت إيجابي! 🧠✨"
+
+    save_evolution(evo)
+    return announcement
+
+
+def _is_good_modrinth_hit(hit: dict, evo: dict | None = None) -> bool:
+    evo = evo or load_evolution()
     cats = {c.lower() for c in (hit.get("categories") or [])}
     if cats & EXCLUDED_CATEGORIES:
         return False
     downloads = int(hit.get("downloads") or 0)
-    if downloads < 50 or downloads > 50000:
+    min_dl = int(evo.get("modrinth_min_downloads") or 50)
+    max_dl = int(evo.get("modrinth_max_downloads") or 50000)
+    if downloads < min_dl or downloads > max_dl:
         return False
     blob = f" {(hit.get('title') or '').lower()} {(hit.get('description') or '').lower()} "
-    if any(bad in blob for bad in BANNED_KEYWORDS):
+    all_banned = list(BANNED_KEYWORDS) + list(evo.get("learned_banned_tags") or [])
+    if any(bad in blob for bad in all_banned):
         return False
     if not (cats & PREFERRED_CATEGORIES):
         return False
@@ -302,8 +445,10 @@ def _is_good_modrinth_hit(hit: dict) -> bool:
 
 
 def fetch_filtered_modrinth_gem(seen: set[str]) -> dict | None:
+    evo = load_evolution()
     candidates = []
-    for index_mode, offset in [("updated", random.choice([0, 20, 40])), ("follows", random.choice([20, 40, 60]))]:
+    for index_mode in (evo.get("modrinth_sort_modes") or ["updated", "follows"])[:2]:
+        offset = random.choice([0, 20, 40])
         facets = urllib.parse.quote('[["project_type:mod"]]')
         url = f"https://api.modrinth.com/v2/search?facets={facets}&index={index_mode}&limit=30&offset={offset}"
         try:
@@ -315,7 +460,7 @@ def fetch_filtered_modrinth_gem(seen: set[str]) -> dict | None:
             pid = (hit.get("project_id") or "").strip()
             if not pid or f"mr:{pid}" in seen:
                 continue
-            if not _is_good_modrinth_hit(hit):
+            if not _is_good_modrinth_hit(hit, evo):
                 continue
             slug = (hit.get("slug") or pid).strip()
             candidates.append(
@@ -407,7 +552,8 @@ def save_state(state: dict) -> None:
 
 
 def build_idea_pack(seen: set[str], state: dict) -> dict:
-    weights = state.setdefault("weights", {"items": {}, "actions": {}})
+    evo = load_evolution()
+    weights = {"items": evo.get("item_weights") or {}, "actions": evo.get("action_weights") or {}}
     local_seen = set(seen)
 
     combo1 = generate_vanilla_combo_idea(local_seen, weights)
@@ -662,13 +808,14 @@ def post_idea_pack_with_poll(pack: dict) -> tuple[int, str]:
     if pack.get("icon_url"):
         author_obj["icon_url"] = pack["icon_url"]
 
+    evo = load_evolution()
     embed = {
         "author": author_obj,
         "title": "✨ 3 أفكار جديدة غير مستهلكة — اختر الأفضل!",
         "description": "\n".join(desc_lines)[:4096],
         "color": 0x10B981,
         "footer": {
-            "text": f"قروي مستعبد لصناعة أفكار • {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}"
+            "text": f"قروي مستعبد • 🧬 الجيل #{evo['generation']} • {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}"
         },
     }
     if gem.get("url"):
@@ -782,6 +929,9 @@ def run_check_votes(state: dict, seen: set[str]) -> bool:
         print(f"[PollCheck] Skip vote detected ({counts.get(6)}) — deleting & waiting 10s.")
         delete_webhook_message(last_msg_id)
         post_skip_notice()
+        evo_msg = evolve_on_skip(state)
+        if evo_msg:
+            post_simple_message(evo_msg)
         print("[SkipDelay] Waiting 10 seconds before sending the new 3-idea pack...")
         time.sleep(10)
         pack = build_idea_pack(seen, state)
@@ -797,7 +947,10 @@ def run_check_votes(state: dict, seen: set[str]) -> bool:
     prev_reported = int(state.get("last_reported_votes") or 0)
     if total_pos > prev_reported:
         record_vote_weights(state, counts)
+        evo_msg = evolve_on_positive_vote(state, counts)
         status, f_msg_id = post_vote_summary_with_followup(state.get("last_idea_title", ""), counts)
+        if evo_msg:
+            post_simple_message(evo_msg)
         if status in (200, 204):
             state["last_reported_votes"] = total_pos
             if f_msg_id:
