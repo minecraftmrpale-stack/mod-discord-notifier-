@@ -486,6 +486,9 @@ def learn_words_from_text(text: str, max_new: int = 2) -> list[tuple[str, str]]:
         if meaning and _is_mostly_arabic(meaning) and len(meaning) <= 32:
             vocab[word] = meaning
             newly_learned.append((word, meaning))
+        elif word not in vocab:
+            vocab[word] = word
+            newly_learned.append((word, word))
 
     if newly_learned:
         save_evolution(evo)
@@ -522,8 +525,8 @@ def evolve_on_skip(state: dict) -> str:
             evo["action_weights"][ak] = max(EVO_BOUNDS["min_weight"], evo["action_weights"][ak] - 1)
 
     announcement = ""
+    evo["generation"] = int(evo.get("generation") or 1) + 1
     if evo["skip_streak"] >= 3:
-        evo["generation"] += 1
         evo["skip_streak"] = 0
         old_min = evo["modrinth_min_downloads"]
         new_min = 250 if old_min < 200 else (800 if old_min < 600 else 50)
@@ -536,6 +539,8 @@ def evolve_on_skip(state: dict) -> str:
             f"🧬 **تطوّر القروي تلقائياً إلى الجيل #{evo['generation']}!**\n"
             f"عدّل استراتيجية بحثه داخل الحدود الآمنة: `min_downloads={new_min}` | الترتيب: `{', '.join(evo['modrinth_sort_modes'])}`"
         )
+    else:
+        evo["evolution_log"].append(f"Gen {evo['generation']}: Evolved after skip #{evo['total_skips']}")
 
     save_evolution(evo)
     return announcement
@@ -748,8 +753,7 @@ def deduce_insight_from_web(combo1: dict, wiki: dict | None, gem: dict | None) -
         f"بناءً على بحثك في Minecraft Wiki عن ({combo1['item_ar']}): «{wiki_text}»، "
         f"وعلى فكرة المود: «{combo1['function_ar']}»، "
         f"وعلى مود Modrinth: «{gem_title} — {gem_sum}»، "
-        "اكتب استنتاجاً ذكياً وعملياً في جملتين عربيتين فصيحتين فقط (بدون مقدمات أو نقاط) "
-        "تشرح فيه لماذا هذه الفكرة ممتعة للاعبين وكيف ننفذها بأسلوب Vanilla بسيط وغير مستهلك."
+        "اكتب استنتاجاً ذكياً وعملياً في جملتين عربيتين فصيحتين فقط (بدون مقدمات أو نقاط): إما أن تطوّر وظيفة العنصر الأصلية المذكورة في Minecraft Wiki مباشرة، أو تعلن صراحةً أن الفكرة «تحريف فيزيائي مرح (Twist)» يخرج عن وظيفته المعتادة، واشرح كيف تُنفّذ بأسلوب Vanilla بسيط وغير مستهلك."
     )
     try:
         url = "https://text.pollinations.ai/" + urllib.parse.quote(prompt[:900])
@@ -775,6 +779,9 @@ def deduce_insight_from_web(combo1: dict, wiki: dict | None, gem: dict | None) -
 
 def build_idea_pack(seen: set[str], state: dict) -> dict:
     evo = load_evolution()
+    if not evo.get("arabic_vocab"):
+        learn_arabic_or_saudi_word()
+        evo = load_evolution()
     weights = {"items": evo.get("item_weights") or {}, "actions": evo.get("action_weights") or {}}
     local_seen = set(seen)
 
@@ -998,15 +1005,16 @@ def post_idea_pack_with_poll(pack: dict) -> tuple[int, str]:
     c1 = pack["combo1"]
     c2 = pack["combo2"]
     gem = pack["gem"]
+    RLM = "\u200F"
 
     desc_lines = [
-        f"### 1️⃣ {c1['function_ar']}",
-        f"• **العنصر:** {c1['item_ar']} | **الحجم:** `{c1['scope']}`",
-        f"• **لماذا Vanilla؟** {c1['why_vanilla']}",
+        f"{RLM}### 1️⃣ {c1['function_ar']}",
+        f"{RLM}• **العنصر:** {c1['item_ar']} | **الحجم:** `{c1['scope']}`",
+        f"{RLM}• **لماذا Vanilla؟** {c1['why_vanilla']}",
         "",
-        f"### 2️⃣ {c2['function_ar']}",
-        f"• **العنصر:** {c2['item_ar']} | **الحجم:** `{c2['scope']}`",
-        f"• **لماذا Vanilla؟** {c2['why_vanilla']}",
+        f"{RLM}### 2️⃣ {c2['function_ar']}",
+        f"{RLM}• **العنصر:** {c2['item_ar']} | **الحجم:** `{c2['scope']}`",
+        f"{RLM}• **لماذا Vanilla؟** {c2['why_vanilla']}",
         "",
     ]
 
@@ -1014,24 +1022,24 @@ def post_idea_pack_with_poll(pack: dict) -> tuple[int, str]:
         c3 = gem["combo"]
         desc_lines.extend(
             [
-                f"### 3️⃣ {c3['function_ar']}",
-                f"• **العنصر:** {c3['item_ar']} | **الحجم:** `{c3['scope']}`",
-                f"• **لماذا Vanilla؟** {c3['why_vanilla']}",
+                f"{RLM}### 3️⃣ {c3['function_ar']}",
+                f"{RLM}• **العنصر:** {c3['item_ar']} | **الحجم:** `{c3['scope']}`",
+                f"{RLM}• **لماذا Vanilla؟** {c3['why_vanilla']}",
             ]
         )
     else:
         title_link = f"[{gem['title']}]({gem['url']})" if gem.get("url") else gem["title"]
         summary_ar = (gem.get("summary_ar") or gem.get("summary") or "").strip()
-        desc_lines.append(f"### 3️⃣ جوهرة Modrinth مصفّاة: {title_link}")
-        desc_lines.append(f"• **📝 الملخص:** {summary_ar}")
+        desc_lines.append(f"{RLM}### 3️⃣ جوهرة Modrinth مصفّاة: {title_link}")
+        desc_lines.append(f"{RLM}• **📝 الملخص:** {summary_ar}")
         if gem.get("highlights_ar"):
-            desc_lines.append(f"**🔑 أهم النقاط:**\n{gem['highlights_ar']}")
-        desc_lines.append(f"• **📊 التحميلات:** `{gem.get('downloads', 0):,}` | **🏷️ التصنيف:** `{gem.get('category', '')}`")
+            desc_lines.append(f"{RLM}**🔑 أهم النقاط:**\n{RLM}{gem['highlights_ar']}")
+        desc_lines.append(f"{RLM}• **📊 التحميلات:** `{gem.get('downloads', 0):,}` | **🏷️ التصنيف:** `{gem.get('category', '')}`")
 
     wiki = pack.get("wiki")
     if wiki:
         desc_lines.append(
-            f"\n📘 **بحث القروي في [Minecraft Wiki — {wiki['title']}]({wiki['url']}):**\n{wiki['extract_ar']}"
+            f"\n{RLM}📘 **بحث القروي في [Minecraft Wiki — {wiki['title']}]({wiki['url']}):**\n{RLM}> {wiki['extract_ar']}"
         )
 
     evo = load_evolution()
@@ -1039,25 +1047,25 @@ def post_idea_pack_with_poll(pack: dict) -> tuple[int, str]:
     ar_spark = pick_arabic_saudi_spark(evo)
     if ar_spark:
         ar_w, ar_desc = ar_spark
-        desc_lines.append(f"\n🇸🇦 **كلمة عربية/سعودية تعلّمها القروي:** «**{ar_w}**» — _{ar_desc}_")
+        desc_lines.append(f"\n{RLM}🇸🇦 **كلمة عربية/سعودية تعلّمها القروي:** «**{ar_w}**» — _{ar_desc}_")
     reused_word = pick_learned_word_spark(evo)
     if reused_word:
         en_w, ar_m = reused_word
         desc_lines.append(
-            f"\n📚 **كلمة تعلّمها القروي وأعاد استخدامها:** `{en_w}` = **{ar_m}** → *تخيّل دمج «{ar_m}» داخل إحدى الأفكار أعلاه!*"
+            f"\n{RLM}📚 **كلمة تعلّمها القروي وأعاد استخدامها:** `{en_w}` = **{ar_m}** → *تخيّل دمج «{ar_m}» داخل إحدى الأفكار أعلاه!*"
         )
 
     newly_learned = list(gem.get("newly_learned") or []) + list((wiki or {}).get("newly_learned") or [])
     if newly_learned:
         pairs = " • ".join(f"`{w}` = **{m}**" for w, m in newly_learned)
-        desc_lines.append(f"📖 **تعلّم اليوم:** {pairs} *(قاموس القروي: `{total_words}` كلمة)*")
+        desc_lines.append(f"{RLM}📖 **تعلّم اليوم:** {pairs} *(قاموس القروي: `{total_words}` كلمة)*")
 
     deduction = (pack.get("deduction") or "").strip()
     if deduction:
-        desc_lines.append(f"\n🧠 **استنتاج القروي (من بحث الويب و Minecraft Wiki):**\n{deduction}")
+        desc_lines.append(f"\n{RLM}🧠 **استنتاج القروي (من بحث الويب و Minecraft Wiki):**\n{RLM}{deduction}")
     else:
-        desc_lines.append(f"\n{vr.pick_reply('iq')}")
-    desc_lines.append(f"\n🙏 **رجاء القروي:** _{vr.pick_reply('beg')}_")
+        desc_lines.append(f"\n{RLM}{vr.pick_reply('iq')}")
+    desc_lines.append(f"\n{RLM}🙏 **رجاء القروي:** _{vr.pick_reply('beg')}_")
 
     author_obj = {"name": "💡 باقة 3 أفكار Vanilla + Modrinth مصفّاة"}
     if pack.get("icon_url"):
@@ -1079,15 +1087,23 @@ def post_idea_pack_with_poll(pack: dict) -> tuple[int, str]:
     if pack.get("banner_url"):
         embed["image"] = {"url": pack["banner_url"]}
 
+    def _short_label(text: str, limit: int = 50) -> str:
+        t = re.sub(r"\s+", " ", (text or "").strip())
+        return t if len(t) <= limit else t[: limit - 1].rstrip() + "…"
+
+    opt1 = _short_label(f"{c1['item_ar'].split('(')[0].strip()}: {c1['function_ar'].replace(c1['item_ar'], '').strip()}")
+    opt2 = _short_label(f"{c2['item_ar'].split('(')[0].strip()}: {c2['function_ar'].replace(c2['item_ar'], '').strip()}")
+    opt3 = _short_label(f"{gem['title']} (Modrinth)" if not gem.get("is_combo_fallback") else gem["title"])
+
     payload = {
         "content": vr.pick_reply("intro"),
         "embeds": [embed],
         "poll": {
             "question": {"text": "هِرْم... أي فكرة تستاهل 64 إيميرالد؟ صوّت الآن!"},
             "answers": [
-                {"poll_media": {"text": "الفكرة #1 (توليد Vanilla)", "emoji": {"name": "1️⃣"}}},
-                {"poll_media": {"text": "الفكرة #2 (توليد Vanilla)", "emoji": {"name": "2️⃣"}}},
-                {"poll_media": {"text": "الفكرة #3 (جوهرة Modrinth)", "emoji": {"name": "3️⃣"}}},
+                {"poll_media": {"text": opt1, "emoji": {"name": "1️⃣"}}},
+                {"poll_media": {"text": opt2, "emoji": {"name": "2️⃣"}}},
+                {"poll_media": {"text": opt3, "emoji": {"name": "3️⃣"}}},
                 {"poll_media": {"text": "فكرة نارية — اصنعها!", "emoji": {"name": "🔥"}}},
                 {"poll_media": {"text": "تصلح لفيديو يوتيوب", "emoji": {"name": "🎬"}}},
                 {"poll_media": {"text": "مرّر — أريد 3 غيرها", "emoji": {"name": "⏭️"}}},
