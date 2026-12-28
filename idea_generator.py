@@ -15,71 +15,131 @@ WEBHOOK_URL = os.environ.get("IDEA_WEBHOOK_URL") or os.environ.get("DISCORD_WEBH
 WEBHOOK_URL = WEBHOOK_URL.strip()
 STATE_FILE = "idea_state.json"
 
-UA = "idea-generator-bot/2.0 (https://github.com/minecraftmrpale-stack/mod-discord-notifier-)"
+UA = "idea-generator-bot/4.0 (https://github.com/minecraftmrpale-stack/mod-discord-notifier-)"
 
-CREATIVE_TWISTS = [
-    "حوّل الفكرة إلى مود بسيط وممتع يغيّر أسلوب اللعب من أول دقيقة.",
-    "ادمجها مع نظام مكافآت/تحدي يجعل اللاعبين يتنافسون عليها.",
-    "اجعلها تعمل بآلية غير متوقعة تفاجئ اللاعب عند الاستخدام الأول.",
-    "اربطها بعالم النذر أو الإند لتعطي سبباً جديداً للاستكشاف.",
-    "صمّمها كـ فيديو تحدٍ قصير (Short) يجذب المشاهدين من أول 3 ثوانٍ.",
-    "أضف نسخة Hardcore منها ترفع مستوى المخاطرة والمتعة.",
+EXCLUDED_CATEGORIES = {
+    "library",
+    "api",
+    "development",
+    "management",
+    "optimization",
+    "performance",
+    "technology",
+    "storage",
+}
+
+PREFERRED_CATEGORIES = {
+    "game-mechanics",
+    "equipment",
+    "utility",
+    "adventure",
+    "mobs",
+    "cosmetic",
+    "cursed",
+    "decoration",
+    "worldgen",
+}
+
+BANNED_KEYWORDS = (
+    "library",
+    " api",
+    "api ",
+    "lib ",
+    " lib",
+    "framework",
+    "sdk",
+    "config library",
+    "dependency",
+    "command",
+    "horror",
+    "sci-fi",
+    "scifi",
+    "time ",
+    "memory",
+    "storage overhaul",
+    "backpack",
+    "shader",
+    "shaders",
+    "hud",
+    "ui ",
+    " ui",
+    "client-side",
+    "fps",
+    "lag",
+)
+
+VANILLA_ITEMS = [
+    ("door", "الباب (Door)", "عنصر موجود في كل بيت لكنه مجرد مفتاح فتح/إغلاق"),
+    ("saddle", "السرج (Saddle)", "يُستخدم للخيول فقط ومهمل أغلب وقت اللعب"),
+    ("bundle", "الحزمة (Bundle)", "فكرتها جميلة لكنها محدودة بالتخزين البسيط"),
+    ("shears", "المقص (Shears)", "يُنسى بعد قص الصوف مباشرة"),
+    ("brush", "الفرشاة (Brush)", "تُستخدم للآثار فقط ولا أحد يحملها معه"),
+    ("spyglass", "المنظار (Spyglass)", "ممتع بصرياً لكنه بلا وظيفة قتالية أو عملية"),
+    ("bell", "الجرس (Bell)", "موجود في كل قرية ولا يُستخدم إلا نادراً"),
+    ("chain", "السلسلة (Chain)", "تُستخدم للزينة فقط بدون أي فيزياء"),
+    ("fishing_rod", "صنارة الصيد (Fishing Rod)", "ميكانيك سحب رائع غير مستغل بالكامل"),
+    ("minecart", "عربة المنجم (Minecart)", "كلاسيكية لكنها بطيئة ومهملة أمام الإليترا"),
+    ("boat", "القارب (Boat)", "أيقوني في ماين كرافت ويمتلك فيزياء ممتعة"),
+    ("cauldron", "القدر (Cauldron)", "موجود في البيوت بدون تفاعلات إبداعية كافية"),
+    ("campfire", "نار المخيم (Campfire)", "تعطي دخاناً وجوّاً رهيباً يمكن استغلاله"),
+    ("lead", "الحبل (Lead)", "يربط الحيوانات فقط ويمكن تحويله لأداة فيزيائية"),
+    ("bed", "السرير (Bed)", "لا نلمسه إلا للنوم أو تفجير النذر"),
+    ("bucket", "الدلو (Bucket)", "أداة يومية بيد كل لاعب من الدقيقة الأولى"),
+    ("compass", "البوصلة (Compass)", "تشير لنقطة واحدة ويمكن جعلها أداة استكشاف"),
+    ("lodestone", "حجر المغناطيس (Lodestone)", "باهظ ومهمل رغم فكرته المغناطيسية الرهيبة"),
+    ("grindstone", "حجر الشحذ (Grindstone)", "يزيل التطويرات فقط ويمكن منحه استخداماً حياً"),
+    ("lantern", "الفانوس (Lantern)", "إضاءة جميلة يمكن ربطها بفيزياء وتفاعل ذكي"),
+    ("snowball", "كرة الثلج (Snowball)", "لا تسبب ضرراً ومهملة رغم سهولة رميها"),
+    ("clock", "الساعة (Clock)", "أحد أكثر العناصر المهملة في ماين كرافت"),
 ]
 
-FALLBACK_IDEAS = [
-    {
-        "id": "fb:gravity-shoes",
-        "source": "Curated Spark",
-        "title": "أحذية تعكس الجاذبية عند القفز المزدوج",
-        "summary": "ميكانيك يغيّر طريقة استكشاف الكهوف والمباني بالكامل — فكرة بصرية رهيبة وممتعة.",
-        "highlights": "تعمل عند القفز المزدوج، ممتازة للكهوف العميقة، لقطات بصرية رهيبة للفيديوهات.",
-        "url": "",
-        "category": "فكرة مود / فيديو",
-    },
-    {
-        "id": "fb:echo-memory",
-        "source": "Curated Spark",
-        "title": "موب يقلّد آخر صوت أو حركة فعلها اللاعب",
-        "summary": "كائن غامض يتعلم من تصرفاتك ويخلق لحظات مرعبة ومضحكة غير متكررة.",
-        "highlights": "يتتبع أسلوب لعبك، يخلق مواقف غير متوقعة، مثالي لفيديوهات التحديات.",
-        "url": "",
-        "category": "فكرة مود غير مستهلكة",
-    },
-    {
-        "id": "fb:living-inventory",
-        "source": "Curated Spark",
-        "title": "شنطة حيّة تتغير قدراتها حسب البايوم",
-        "summary": "في الصحراء تحفظ الماء، في الجليد تجمّد العناصر، وفي النذر تحمي الأدوات من الحرق.",
-        "highlights": "تتفاعل مع كل بايوم، تحمي الموارد، إضافة ذكية ومختلفة عن شنط التخزين العادية.",
-        "url": "",
-        "category": "فكرة مود مبتكرة",
-    },
-    {
-        "id": "fb:time-freeze-arrow",
-        "source": "Curated Spark",
-        "title": "سهم يجمّد الوقت داخل دائرة صغيرة لـ 4 ثوانٍ",
-        "summary": "يوقف الموبز والأسهم الأخرى في الهواء ويعطي لقطات سينمائية مذهلة.",
-        "highlights": "يجمّد الموبز والمقذوفات، مثالي للقتال واللقطات السينمائية في Shorts.",
-        "url": "",
-        "category": "فكرة مود / Short",
-    },
+VANILLA_ACTIONS = [
+    ("push", "يدفع بقوة", "خفيف"),
+    ("pull", "يجذب نحوه", "خفيف"),
+    ("cut", "يقطع في الهواء", "خفيف"),
+    ("reflect", "يعكس ويردّ", "خفيف"),
+    ("bounce", "يرتد بفيزياء مرنة", "خفيف"),
+    ("stick", "يلتصق بالأسطح", "خفيف"),
+    ("freeze", "يجمّد مؤقتاً", "دسم"),
+    ("melt", "يذيب ويحوّل", "دسم"),
+    ("spin", "يدور بسرعة عالية", "خفيف"),
+    ("magnetize", "يمغنط ويسحب", "دسم"),
+    ("absorb", "يمتص ويخزّن", "دسم"),
+    ("launch", "يقذف لمسافة بعيدة", "خفيف"),
+    ("swing", "يتأرجح كخطّاف", "دسم"),
+    ("echo", "يرسل موجة صدى كاشفة", "دسم"),
+    ("swap", "يبدّل الأماكن فوراً", "خفيف"),
+    ("float", "يطفو ويرفع للأعلى", "خفيف"),
+]
+
+VANILLA_TARGETS = [
+    ("mobs", "الوحوش والموبز القريبة"),
+    ("projectiles", "السهام والمقذوفات الطائرة"),
+    ("blocks", "البلوكات المحيطة"),
+    ("players", "اللاعبين في السيرفر (تفاعل ومقالب)"),
+    ("liquids", "الماء والحمم (Lava)"),
+    ("small_mobs", "الكائنات الصغيرة والحيوانات"),
+    ("drops", "الأدوات والموارد المرمية على الأرض"),
+    ("explosions", "الكريبر والانفجارات"),
+    ("wind", "الهواء والرياح ودفع الحركة"),
+    ("sound", "الأصوات القريبة ومواقع الكائنات"),
 ]
 
 POLL_LABELS = {
-    1: "🔥 فكرة نارية — اصنعها!",
-    2: "💎 مبتكرة وغير مستهلكة",
-    3: "🎥 تصلح لفيديو يوتيوب",
-    4: "🎮 أريد تجربتها الآن",
-    5: "🛠️ تحتاج تعديل/تطوير",
-    6: "⏭️ مرّر — أريد فكرة أخرى",
+    1: "1️⃣ الفكرة #1 (توليد Vanilla)",
+    2: "2️⃣ الفكرة #2 (توليد Vanilla)",
+    3: "3️⃣ الفكرة #3 (جوهرة Modrinth)",
+    4: "🔥 فكرة نارية — اصنعها!",
+    5: "🎬 تصلح لفيديو يوتيوب",
+    6: "⏭️ مرّر — أريد 3 أفكار غيرها",
 }
 
 VOTE_CATEGORY_MAP = {
-    1: "fire",
+    1: "gem",
     2: "gem",
-    3: "video",
-    4: "play",
-    5: "improve",
+    3: "play",
+    4: "fire",
+    5: "video",
     6: "skip",
 }
 
@@ -160,12 +220,10 @@ def translate_to_arabic(text: str) -> str:
     return "\n".join(translated_lines)
 
 
-def extract_key_points_from_markdown(body: str, max_points: int = 5) -> str:
+def extract_key_points_from_markdown(body: str, max_points: int = 3) -> str:
     if not body:
         return ""
-
-    text = body
-    text = re.sub(r"```.*?```", " ", text, flags=re.S)
+    text = re.sub(r"```.*?```", " ", body, flags=re.S)
     text = re.sub(r"!\[[^\]]*\]\([^)]*\)", " ", text)
     text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)
     text = re.sub(r"<[^>]+>", " ", text)
@@ -178,12 +236,32 @@ def extract_key_points_from_markdown(body: str, max_points: int = 5) -> str:
         if len(line) < 18:
             continue
         lower = line.lower()
-        if any(skip in lower for skip in ("discord", "curseforge", "patreon", "ko-fi", "sponsor", "license", "installation", "requires fabric", "how to install", "credits", "faq", "config library", "my other mods", "required!", "dependency", "donate")):
+        if any(
+            skip in lower
+            for skip in (
+                "discord",
+                "curseforge",
+                "patreon",
+                "ko-fi",
+                "sponsor",
+                "license",
+                "installation",
+                "requires fabric",
+                "how to install",
+                "credits",
+                "faq",
+                "config library",
+                "my other mods",
+                "required!",
+                "dependency",
+                "donate",
+            )
+        ):
             continue
         if raw_line.lstrip().startswith(("-", "•", "*")):
-            bullets.append(line.lstrip("-•* ").strip()[:160])
+            bullets.append(line.lstrip("-•* ").strip()[:150])
         else:
-            sentences.append(line[:200])
+            sentences.append(line[:180])
 
     picked = bullets[:max_points] if bullets else sentences[:max_points]
     if not picked:
@@ -208,101 +286,106 @@ def fetch_modrinth_project_details(slug_or_id: str) -> tuple[str, str, str, str]
         return "", "", "", ""
 
 
-def fetch_modrinth_fresh_ideas() -> list[dict]:
-    ideas = []
-    queries = [
-        ("newest", "Modrinth • أحدث الأفكار الصاعدة", 0),
-        ("follows", "Modrinth • رائج حالياً", random.choice([0, 20, 40])),
-    ]
-    for index_mode, source_label, offset in queries:
+def _is_good_modrinth_hit(hit: dict) -> bool:
+    cats = {c.lower() for c in (hit.get("categories") or [])}
+    if cats & EXCLUDED_CATEGORIES:
+        return False
+    downloads = int(hit.get("downloads") or 0)
+    if downloads < 50 or downloads > 50000:
+        return False
+    blob = f" {(hit.get('title') or '').lower()} {(hit.get('description') or '').lower()} "
+    if any(bad in blob for bad in BANNED_KEYWORDS):
+        return False
+    if not (cats & PREFERRED_CATEGORIES):
+        return False
+    return True
+
+
+def fetch_filtered_modrinth_gem(seen: set[str]) -> dict | None:
+    candidates = []
+    for index_mode, offset in [("updated", random.choice([0, 20, 40])), ("follows", random.choice([20, 40, 60]))]:
         facets = urllib.parse.quote('[["project_type:mod"]]')
-        url = (
-            f"https://api.modrinth.com/v2/search"
-            f"?facets={facets}&index={index_mode}&limit=20&offset={offset}"
-        )
-        data = _get_json(url)
+        url = f"https://api.modrinth.com/v2/search?facets={facets}&index={index_mode}&limit=30&offset={offset}"
+        try:
+            data = _get_json(url)
+        except Exception as exc:
+            print(f"[Modrinth] Warning: {exc}", file=sys.stderr)
+            continue
         for hit in data.get("hits", []):
             pid = (hit.get("project_id") or "").strip()
+            if not pid or f"mr:{pid}" in seen:
+                continue
+            if not _is_good_modrinth_hit(hit):
+                continue
             slug = (hit.get("slug") or pid).strip()
-            title = (hit.get("title") or "").strip()
-            desc = (hit.get("description") or "").strip()
-            downloads = int(hit.get("downloads") or 0)
-            if not pid or not title:
-                continue
-            if index_mode == "follows" and downloads > 250000:
-                continue
-            ideas.append(
+            candidates.append(
                 {
                     "id": f"mr:{pid}",
                     "slug": slug,
-                    "source": source_label,
-                    "title": title,
-                    "summary": desc[:500],
+                    "title": (hit.get("title") or "").strip(),
+                    "summary": (hit.get("description") or "").strip()[:420],
                     "url": f"https://modrinth.com/mod/{slug}",
-                    "category": ", ".join((hit.get("categories") or [])[:3]) or "minecraft",
-                    "downloads": downloads,
-                    "icon_url": hit.get("icon_url"),
+                    "downloads": int(hit.get("downloads") or 0),
+                    "category": ", ".join((hit.get("categories") or [])[:3]),
+                    "icon_url": (hit.get("icon_url") or "").strip(),
                 }
             )
-    return ideas
+
+    if not candidates:
+        return None
+
+    gem = random.choice(candidates)
+    full_summary, body_md, icon_url, banner_url = fetch_modrinth_project_details(gem["slug"])
+    if full_summary:
+        gem["summary"] = full_summary
+    if icon_url and not gem.get("icon_url"):
+        gem["icon_url"] = icon_url
+    if banner_url:
+        gem["banner_url"] = banner_url
+
+    gem["summary_ar"] = translate_to_arabic(gem["summary"])
+    highlights_en = extract_key_points_from_markdown(body_md, max_points=3)
+    gem["highlights_ar"] = translate_to_arabic(highlights_en) if highlights_en else ""
+    return gem
 
 
-def fetch_hackernews_trend_ideas() -> list[dict]:
-    ideas = []
-    story_ids = _get_json("https://hacker-news.firebaseio.com/v0/topstories.json")[:20]
-    random.shuffle(story_ids)
-    for sid in story_ids[:6]:
-        try:
-            item = _get_json(f"https://hacker-news.firebaseio.com/v0/item/{sid}.json", timeout=10)
-            if not item or item.get("type") != "story":
-                continue
-            title = (item.get("title") or "").strip()
-            if not title:
-                continue
-            score = int(item.get("score") or 0)
-            ideas.append(
-                {
-                    "id": f"hn:{sid}",
-                    "source": f"Hacker News • ترند ({score} نقطة)",
-                    "title": title,
-                    "summary": "موضوع تقني/إبداعي رائج الآن — كيف تحوّله إلى محتوى أو فكرة مشروع مختلفة قبل غيرك؟",
-                    "url": item.get("url") or f"https://news.ycombinator.com/item?id={sid}",
-                    "category": "ترند عالمي",
-                }
-            )
-        except Exception:
-            continue
-    return ideas
+def _weighted_choice(entries: list[tuple], weights_map: dict[str, int]):
+    weights = [max(1, int(weights_map.get(e[0], 1))) for e in entries]
+    return random.choices(entries, weights=weights, k=1)[0]
 
 
-def enrich_and_translate_idea(idea: dict) -> dict:
-    enriched = dict(idea)
-    raw_summary = (enriched.get("summary") or "").strip()
-    highlights_en = (enriched.get("highlights") or "").strip()
+def generate_vanilla_combo_idea(seen: set[str], weights: dict) -> dict:
+    item_w = weights.get("items") or {}
+    act_w = weights.get("actions") or {}
 
-    if enriched.get("id", "").startswith("mr:") and enriched.get("slug"):
-        full_summary, body_md, icon_url, banner_url = fetch_modrinth_project_details(enriched["slug"])
-        if full_summary:
-            raw_summary = full_summary
-        if body_md:
-            highlights_en = extract_key_points_from_markdown(body_md, max_points=5)
-        if icon_url and not enriched.get("icon_url"):
-            enriched["icon_url"] = icon_url
-        if banner_url:
-            enriched["banner_url"] = banner_url
+    for _ in range(40):
+        item_key, item_ar, why_vanilla = _weighted_choice(VANILLA_ITEMS, item_w)
+        act_key, act_ar, weight_tag = _weighted_choice(VANILLA_ACTIONS, act_w)
+        tgt_key, tgt_ar = random.choice(VANILLA_TARGETS)
+        combo_id = f"combo:{item_key}:{act_key}:{tgt_key}"
+        if combo_id not in seen:
+            return {
+                "id": combo_id,
+                "item_key": item_key,
+                "action_key": act_key,
+                "item_ar": item_ar,
+                "function_ar": f"{item_ar} {act_ar} {tgt_ar}",
+                "why_vanilla": why_vanilla,
+                "scope": weight_tag,
+            }
 
-    if not enriched.get("icon_url"):
-        logo_prompt = urllib.parse.quote(
-            f"clean minecraft mod icon logo for {enriched.get('title', 'minecraft mod')}, pixel art, dark background, no text"
-        )
-        enriched["icon_url"] = f"https://image.pollinations.ai/prompt/{logo_prompt}?width=512&height=512&nologo=true"
-
-    enriched["summary_ar"] = translate_to_arabic(raw_summary) if raw_summary else ""
-    if enriched.get("id", "").startswith("hn:"):
-        enriched["title_ar"] = translate_to_arabic(enriched.get("title", ""))
-    if highlights_en:
-        enriched["highlights_ar"] = translate_to_arabic(highlights_en)
-    return enriched
+    item_key, item_ar, why_vanilla = random.choice(VANILLA_ITEMS)
+    act_key, act_ar, weight_tag = random.choice(VANILLA_ACTIONS)
+    tgt_key, tgt_ar = random.choice(VANILLA_TARGETS)
+    return {
+        "id": f"combo:{item_key}:{act_key}:{tgt_key}:{int(time.time())}",
+        "item_key": item_key,
+        "action_key": act_key,
+        "item_ar": item_ar,
+        "function_ar": f"{item_ar} {act_ar} {tgt_ar}",
+        "why_vanilla": why_vanilla,
+        "scope": weight_tag,
+    }
 
 
 def load_state() -> dict:
@@ -311,38 +394,60 @@ def load_state() -> dict:
             content = f.read().strip()
             if content:
                 return json.loads(content)
-    return {"seen_ids": []}
+    return {"seen_ids": [], "weights": {"items": {}, "actions": {}}}
 
 
 def save_state(state: dict) -> None:
     seen = state.get("seen_ids", [])
-    if len(seen) > 300:
-        state["seen_ids"] = seen[-300:]
+    if len(seen) > 400:
+        state["seen_ids"] = seen[-400:]
     with open(STATE_FILE, "w", encoding="utf-8") as f:
         json.dump(state, f, indent=2, ensure_ascii=False)
         f.write("\n")
 
 
-def pick_idea(seen: set[str]) -> dict:
-    pool: list[dict] = []
-    try:
-        pool.extend(fetch_modrinth_fresh_ideas())
-    except Exception as exc:
-        print(f"[Modrinth] Warning: {exc}", file=sys.stderr)
+def build_idea_pack(seen: set[str], state: dict) -> dict:
+    weights = state.setdefault("weights", {"items": {}, "actions": {}})
+    local_seen = set(seen)
 
-    if len(pool) < 5 or random.random() < 0.30:
-        try:
-            pool.extend(fetch_hackernews_trend_ideas())
-        except Exception as exc:
-            print(f"[HackerNews] Warning: {exc}", file=sys.stderr)
+    combo1 = generate_vanilla_combo_idea(local_seen, weights)
+    local_seen.add(combo1["id"])
+    combo2 = generate_vanilla_combo_idea(local_seen, weights)
+    local_seen.add(combo2["id"])
 
-    fresh = [idea for idea in pool if idea["id"] not in seen]
-    chosen = random.choice(fresh) if fresh else None
-    if not chosen:
-        fb_fresh = [idea for idea in FALLBACK_IDEAS if idea["id"] not in seen]
-        chosen = random.choice(fb_fresh) if fb_fresh else random.choice(FALLBACK_IDEAS)
+    gem = fetch_filtered_modrinth_gem(local_seen)
+    if gem:
+        local_seen.add(gem["id"])
+        icon_url = gem.get("icon_url") or ""
+        banner_url = gem.get("banner_url") or ""
+    else:
+        combo3 = generate_vanilla_combo_idea(local_seen, weights)
+        gem = {
+            "id": combo3["id"],
+            "is_combo_fallback": True,
+            "combo": combo3,
+            "title": combo3["function_ar"],
+            "summary_ar": f"{combo3['why_vanilla']} — الحجم: {combo3['scope']}",
+            "url": "",
+        }
+        icon_url = ""
+        banner_url = ""
 
-    return enrich_and_translate_idea(chosen)
+    if not icon_url:
+        prompt = urllib.parse.quote(
+            f"clean minecraft pixel art mod icon for {combo1['item_key']} {combo1['action_key']}, dark background, no text"
+        )
+        icon_url = f"https://image.pollinations.ai/prompt/{prompt}?width=512&height=512&nologo=true"
+
+    return {
+        "combo1": combo1,
+        "combo2": combo2,
+        "gem": gem,
+        "icon_url": icon_url,
+        "banner_url": banner_url,
+        "ids": [combo1["id"], combo2["id"], gem["id"]],
+        "title": f"{combo1['item_ar']} | {combo2['item_ar']} | {gem['title']}",
+    }
 
 
 def _webhook_with_wait(webhook_url: str) -> str:
@@ -367,7 +472,7 @@ def fetch_last_poll_counts(state: dict) -> tuple[str | None, dict[int, int] | No
             msg = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
-            print(f"[PollCheck] Message {last_msg_id} not found (404) — will post fresh idea.", file=sys.stderr)
+            print(f"[PollCheck] Message {last_msg_id} not found (404) — will post fresh pack.", file=sys.stderr)
             return last_msg_id, None, True
         print(f"[PollCheck] HTTP {exc.code} inspecting {last_msg_id}: {exc.reason}", file=sys.stderr)
         return None, None, False
@@ -394,6 +499,22 @@ def delete_webhook_message(message_id: str) -> None:
         print(f"[SkipCheck] Could not delete skipped message: {exc}", file=sys.stderr)
 
 
+def record_vote_weights(state: dict, counts: dict[int, int]) -> None:
+    weights = state.setdefault("weights", {"items": {}, "actions": {}})
+    item_w = weights.setdefault("items", {})
+    act_w = weights.setdefault("actions", {})
+    last_combos = state.get("last_combos") or {}
+    for ans_id, key in [(1, "combo1"), (2, "combo2")]:
+        votes = counts.get(ans_id, 0)
+        if votes > 0 and key in last_combos:
+            c = last_combos[key]
+            ik, ak = c.get("item_key"), c.get("action_key")
+            if ik:
+                item_w[ik] = min(15, int(item_w.get(ik, 1)) + votes)
+            if ak:
+                act_w[ak] = min(15, int(act_w.get(ak, 1)) + votes)
+
+
 def post_vote_summary(idea_title: str, counts: dict[int, int]) -> int:
     positive = {k: v for k, v in counts.items() if k in range(1, 6) and v > 0}
     total = sum(positive.values())
@@ -403,7 +524,7 @@ def post_vote_summary(idea_title: str, counts: dict[int, int]) -> int:
     reaction = vr.pick_reply(VOTE_CATEGORY_MAP.get(top_id, "chat"))
     lines = [
         f"🧑‍🌾 {reaction}",
-        f"\n📊 **تحديث التصويت على:** {idea_title or 'آخر فكرة'}",
+        f"\n📊 **تحديث التصويت على باقة الأفكار:** {idea_title or 'آخر باقة'}",
     ]
     for k, v in sorted(positive.items(), key=lambda x: -x[1]):
         lines.append(f"- {POLL_LABELS.get(k, str(k))}: **{v}**")
@@ -437,72 +558,78 @@ def post_skip_notice() -> None:
         print(f"[SkipNotice] Warning: {exc}", file=sys.stderr)
 
 
-def check_and_handle_skip_vote(state: dict) -> bool:
-    last_msg_id, counts, missing = fetch_last_poll_counts(state)
-    if missing or not last_msg_id or counts is None:
-        return False
-
-    skip_votes = counts.get(6, 0)
-    if skip_votes > 0:
-        print(f"[SkipCheck] Previous idea received {skip_votes} skip vote(s) — replacing it.")
-        delete_webhook_message(last_msg_id)
-        return True
-    return False
-
-
-def post_idea_with_poll(idea: dict) -> tuple[int, str]:
+def post_idea_pack_with_poll(pack: dict) -> tuple[int, str]:
     if not WEBHOOK_URL:
         raise RuntimeError("IDEA_WEBHOOK_URL (or DISCORD_WEBHOOK_URL) is missing.")
 
-    twist = random.choice(CREATIVE_TWISTS)
-    summary_ar = (idea.get("summary_ar") or idea.get("summary") or "فكرة جديدة تم رصدها الآن.").strip()
-    highlights_ar = (idea.get("highlights_ar") or "").strip()
+    c1 = pack["combo1"]
+    c2 = pack["combo2"]
+    gem = pack["gem"]
 
-    summary_label = "📝 الملخص (مترجم):" if _is_mostly_arabic(summary_ar) else "📝 الملخص:"
-    desc_lines = [f"**{summary_label}**\n{summary_ar}"]
-    if highlights_ar:
-        hl_label = "🔑 أهم النقاط من الوصف (مترجمة):" if _is_mostly_arabic(highlights_ar) else "🔑 أهم النقاط من الوصف:"
-        desc_lines.append(f"\n**{hl_label}**\n{highlights_ar}")
-    if idea.get("downloads") is not None:
-        desc_lines.append(f"\n**📊 التحميلات الحالية:** `{idea['downloads']:,}` *(غير مستهلكة!)*")
-    desc_lines.append(f"**🏷️ التصنيف:** `{idea.get('category', 'general')}`")
+    desc_lines = [
+        f"### 1️⃣ {c1['function_ar']}",
+        f"• **العنصر:** {c1['item_ar']} | **الحجم:** `{c1['scope']}`",
+        f"• **لماذا Vanilla؟** {c1['why_vanilla']}",
+        "",
+        f"### 2️⃣ {c2['function_ar']}",
+        f"• **العنصر:** {c2['item_ar']} | **الحجم:** `{c2['scope']}`",
+        f"• **لماذا Vanilla؟** {c2['why_vanilla']}",
+        "",
+    ]
+
+    if gem.get("is_combo_fallback"):
+        c3 = gem["combo"]
+        desc_lines.extend(
+            [
+                f"### 3️⃣ {c3['function_ar']}",
+                f"• **العنصر:** {c3['item_ar']} | **الحجم:** `{c3['scope']}`",
+                f"• **لماذا Vanilla؟** {c3['why_vanilla']}",
+            ]
+        )
+    else:
+        title_link = f"[{gem['title']}]({gem['url']})" if gem.get("url") else gem["title"]
+        summary_ar = (gem.get("summary_ar") or gem.get("summary") or "").strip()
+        desc_lines.append(f"### 3️⃣ جوهرة Modrinth مصفّاة: {title_link}")
+        desc_lines.append(f"• **📝 الملخص:** {summary_ar}")
+        if gem.get("highlights_ar"):
+            desc_lines.append(f"**🔑 أهم النقاط:**\n{gem['highlights_ar']}")
+        desc_lines.append(f"• **📊 التحميلات:** `{gem.get('downloads', 0):,}` | **🏷️ التصنيف:** `{gem.get('category', '')}`")
+
     desc_lines.append(f"\n{vr.pick_reply('iq')}")
-    desc_lines.append(f"✨ **اقتراح التطوير:** {twist}")
     desc_lines.append(f"\n🙏 **رجاء القروي:** _{vr.pick_reply('beg')}_")
 
-    display_title = idea.get("title_ar") or idea.get("title") or "فكرة جديدة"
-    author_obj = {"name": f"💡 {idea['source']}"[:256]}
-    if idea.get("icon_url"):
-        author_obj["icon_url"] = idea["icon_url"]
+    author_obj = {"name": "💡 باقة 3 أفكار Vanilla + Modrinth مصفّاة"}
+    if pack.get("icon_url"):
+        author_obj["icon_url"] = pack["icon_url"]
 
     embed = {
         "author": author_obj,
-        "title": f"✨ فكرة جديدة: {display_title}"[:256],
+        "title": "✨ 3 أفكار جديدة غير مستهلكة — اختر الأفضل!",
         "description": "\n".join(desc_lines)[:4096],
         "color": 0x10B981,
         "footer": {
             "text": f"قروي مستعبد لصناعة أفكار • {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}"
         },
     }
-    if idea.get("url"):
-        embed["url"] = idea["url"]
-    if idea.get("icon_url"):
-        embed["thumbnail"] = {"url": idea["icon_url"]}
-    if idea.get("banner_url"):
-        embed["image"] = {"url": idea["banner_url"]}
+    if gem.get("url"):
+        embed["url"] = gem["url"]
+    if pack.get("icon_url"):
+        embed["thumbnail"] = {"url": pack["icon_url"]}
+    if pack.get("banner_url"):
+        embed["image"] = {"url": pack["banner_url"]}
 
     payload = {
         "content": vr.pick_reply("intro"),
         "embeds": [embed],
         "poll": {
-            "question": {"text": "هِرْم... ما رأيك في الصفقة؟ اضغط للتصويت!"},
+            "question": {"text": "هِرْم... أي فكرة تستاهل 64 إيميرالد؟ صوّت الآن!"},
             "answers": [
+                {"poll_media": {"text": "الفكرة #1 (توليد Vanilla)", "emoji": {"name": "1️⃣"}}},
+                {"poll_media": {"text": "الفكرة #2 (توليد Vanilla)", "emoji": {"name": "2️⃣"}}},
+                {"poll_media": {"text": "الفكرة #3 (جوهرة Modrinth)", "emoji": {"name": "3️⃣"}}},
                 {"poll_media": {"text": "فكرة نارية — اصنعها!", "emoji": {"name": "🔥"}}},
-                {"poll_media": {"text": "مبتكرة وغير مستهلكة", "emoji": {"name": "💎"}}},
-                {"poll_media": {"text": "تصلح لفيديو يوتيوب", "emoji": {"name": "🎥"}}},
-                {"poll_media": {"text": "أريد تجربتها الآن", "emoji": {"name": "🎮"}}},
-                {"poll_media": {"text": "تحتاج تعديل/تطوير", "emoji": {"name": "🛠️"}}},
-                {"poll_media": {"text": "مرّر — أريد فكرة أخرى", "emoji": {"name": "⏭️"}}},
+                {"poll_media": {"text": "تصلح لفيديو يوتيوب", "emoji": {"name": "🎬"}}},
+                {"poll_media": {"text": "مرّر — أريد 3 غيرها", "emoji": {"name": "⏭️"}}},
             ],
             "duration": 24,
             "allow_multiselect": True,
@@ -527,21 +654,37 @@ def post_idea_with_poll(idea: dict) -> tuple[int, str]:
         return resp.status, msg_id
 
 
+def pick_idea(seen: set[str], state: dict | None = None) -> dict:
+    return build_idea_pack(seen, state if state is not None else load_state())
+
+
+def post_idea_with_poll(pack: dict) -> tuple[int, str]:
+    return post_idea_pack_with_poll(pack)
+
+
+def _save_pack_to_state(state: dict, pack: dict, msg_id: str) -> None:
+    state.setdefault("seen_ids", []).extend(pack["ids"])
+    if msg_id:
+        state["last_message_id"] = msg_id
+    state["last_idea_title"] = pack["title"]
+    state["last_reported_votes"] = 0
+    state["last_combos"] = {
+        "combo1": {"item_key": pack["combo1"]["item_key"], "action_key": pack["combo1"]["action_key"]},
+        "combo2": {"item_key": pack["combo2"]["item_key"], "action_key": pack["combo2"]["action_key"]},
+    }
+    save_state(state)
+
+
 def run_check_votes(state: dict, seen: set[str]) -> bool:
     last_msg_id, counts, missing = fetch_last_poll_counts(state)
 
     if missing:
-        print("[PollCheck] No active poll message (missing/404) — posting a fresh idea.")
-        idea = pick_idea(seen)
-        status, new_msg_id = post_idea_with_poll(idea)
+        print("[PollCheck] No active poll message (missing/404) — posting a fresh 3-idea pack.")
+        pack = build_idea_pack(seen, state)
+        status, new_msg_id = post_idea_pack_with_poll(pack)
         if status in (200, 204):
-            state.setdefault("seen_ids", []).append(idea["id"])
-            if new_msg_id:
-                state["last_message_id"] = new_msg_id
-            state["last_idea_title"] = idea["title"]
-            state["last_reported_votes"] = 0
-            save_state(state)
-            print(f"Posted replacement idea: {idea['title']} ({idea['id']}) msg_id={new_msg_id}")
+            _save_pack_to_state(state, pack, new_msg_id)
+            print(f"Posted fresh pack: {pack['title']} msg_id={new_msg_id}")
             return True
         return False
 
@@ -549,21 +692,16 @@ def run_check_votes(state: dict, seen: set[str]) -> bool:
         return False
 
     if counts.get(6, 0) > 0:
-        print(f"[PollCheck] Skip vote detected ({counts.get(6)}) — deleting & posting a new idea.")
+        print(f"[PollCheck] Skip vote detected ({counts.get(6)}) — deleting & waiting 10s.")
         delete_webhook_message(last_msg_id)
         post_skip_notice()
-        print("[SkipDelay] Waiting 10 seconds before sending the new idea...")
+        print("[SkipDelay] Waiting 10 seconds before sending the new 3-idea pack...")
         time.sleep(10)
-        idea = pick_idea(seen)
-        status, new_msg_id = post_idea_with_poll(idea)
+        pack = build_idea_pack(seen, state)
+        status, new_msg_id = post_idea_pack_with_poll(pack)
         if status in (200, 204):
-            state.setdefault("seen_ids", []).append(idea["id"])
-            if new_msg_id:
-                state["last_message_id"] = new_msg_id
-            state["last_idea_title"] = idea["title"]
-            state["last_reported_votes"] = 0
-            save_state(state)
-            print(f"Replaced skipped idea with: {idea['title']} ({idea['id']}) msg_id={new_msg_id}")
+            _save_pack_to_state(state, pack, new_msg_id)
+            print(f"Replaced skipped pack with: {pack['title']} msg_id={new_msg_id}")
             return True
         print(f"Unexpected Discord status: {status}", file=sys.stderr)
         return False
@@ -571,11 +709,12 @@ def run_check_votes(state: dict, seen: set[str]) -> bool:
     total_pos = sum(v for k, v in counts.items() if k in range(1, 6))
     prev_reported = int(state.get("last_reported_votes") or 0)
     if total_pos > prev_reported:
+        record_vote_weights(state, counts)
         status = post_vote_summary(state.get("last_idea_title", ""), counts)
         if status in (200, 204):
             state["last_reported_votes"] = total_pos
             save_state(state)
-            print(f"[PollCheck] Posted vote update (total={total_pos}).")
+            print(f"[PollCheck] Posted vote update & updated weights (total={total_pos}).")
             return True
 
     print(f"[PollCheck] No new votes (total={total_pos}, skip=0).")
@@ -611,25 +750,20 @@ def main() -> int:
         run_check_votes(state, seen)
         return 0
 
-    if not dry_run:
-        check_and_handle_skip_vote(state)
-
-    idea = pick_idea(seen)
+    pack = build_idea_pack(seen, state)
     if dry_run:
-        print(f"[DRY RUN] {idea['source']} | {idea['title']} | {idea.get('url', '')}")
-        print("SUMMARY_AR:", idea.get("summary_ar", ""))
-        print("HIGHLIGHTS_AR:\n" + idea.get("highlights_ar", ""))
+        print("=== 3-IDEA PACK DRY RUN ===")
+        print("1:", pack["combo1"]["function_ar"], "|", pack["combo1"]["scope"])
+        print("2:", pack["combo2"]["function_ar"], "|", pack["combo2"]["scope"])
+        print("3:", pack["gem"]["title"], "|", pack["gem"].get("url", ""))
+        print("3 SUMMARY_AR:", pack["gem"].get("summary_ar", ""))
+        print("ICON:", pack["icon_url"])
         return 0
 
-    status, msg_id = post_idea_with_poll(idea)
+    status, msg_id = post_idea_pack_with_poll(pack)
     if status in (200, 204):
-        state.setdefault("seen_ids", []).append(idea["id"])
-        if msg_id:
-            state["last_message_id"] = msg_id
-        state["last_idea_title"] = idea["title"]
-        state["last_reported_votes"] = 0
-        save_state(state)
-        print(f"Posted idea: {idea['title']} ({idea['id']}) msg_id={msg_id}")
+        _save_pack_to_state(state, pack, msg_id)
+        print(f"Posted pack: {pack['title']} msg_id={msg_id}")
         return 0
 
     print(f"Unexpected Discord status: {status}", file=sys.stderr)
