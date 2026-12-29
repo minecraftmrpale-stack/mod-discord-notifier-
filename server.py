@@ -10,11 +10,27 @@ IDEA_INTERVAL_S = int(os.environ.get("IDEA_INTERVAL_S", "7200"))  # 2 hours
 VOCAB_INTERVAL_S = int(os.environ.get("VOCAB_INTERVAL_S", "60"))  # 1 new Arabic/Saudi word every minute
 PORT = int(os.environ.get("PORT", "8000"))
 
-STATUS = {"started_at": time.time(), "checks": 0, "last_idea": "", "arabic_words": 0, "total_words": 0, "last_word": "", "last_error": ""}
+STATUS = {"started_at": time.time(), "checks": 0, "last_idea": "", "arabic_words": 0, "total_words": 0, "last_word": "", "last_error": "", "last_trigger_at": 0.0}
+FORCE_POST = threading.Event()
 
 
 class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path.startswith("/post-now"):
+            now = time.time()
+            if now - STATUS["last_trigger_at"] < 15:
+                self.send_response(429)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.end_headers()
+                self.wfile.write("Wait 15s between manual triggers.\n".encode("utf-8"))
+                return
+            STATUS["last_trigger_at"] = now
+            FORCE_POST.set()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.end_headers()
+            self.wfile.write("OK: Posting fresh 3-idea pack to Discord now!\n".encode("utf-8"))
+            return
         self.send_response(200)
         self.send_header("Content-Type", "text/plain; charset=utf-8")
         self.end_headers()
@@ -82,7 +98,8 @@ def bot_loop():
                 if state.get("last_reported_votes", 0) == 0:
                     last_idea_at = time.time()
 
-            if time.time() - last_idea_at >= IDEA_INTERVAL_S:
+            if FORCE_POST.is_set() or (time.time() - last_idea_at >= IDEA_INTERVAL_S):
+                FORCE_POST.clear()
                 pack = ig.build_idea_pack(seen, state)
                 status, msg_id = ig.post_idea_pack_with_poll(pack)
                 if status in (200, 204):
