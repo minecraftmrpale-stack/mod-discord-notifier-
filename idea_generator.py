@@ -318,6 +318,30 @@ def _translate_chunk_google(chunk: str) -> str:
     return out if _is_mostly_arabic(out) else ""
 
 
+MC_TERM_FIXES = (
+    ("نموذج قماشي", "مود Fabric"),
+    ("قماشي", "Fabric"),
+    ("القماش", "Fabric"),
+    ("تعديل قماش", "مود Fabric"),
+    ("الغوغاء", "الموبز"),
+    ("غوغاء", "موبز"),
+    ("كتل", "بلوكات"),
+    ("الكتل", "البلوكات"),
+    ("كتلة", "بلوك"),
+    ("الكتلة", "البلوك"),
+    ("جدول الحداد", "طاولة الحداد (Smithing Table)"),
+    ("طاولة الصياغة", "طاولة الكرافتنج (Crafting Table)"),
+    ("الطوافات", "القوارب"),
+)
+
+
+def _polish_minecraft_arabic(text: str) -> str:
+    out = (text or "").strip()
+    for bad, good in MC_TERM_FIXES:
+        out = out.replace(bad, good)
+    return out
+
+
 def translate_to_arabic(text: str) -> str:
     clean = (text or "").strip()
     if not clean or _is_mostly_arabic(clean):
@@ -340,16 +364,17 @@ def translate_to_arabic(text: str) -> str:
 
         out = ""
         try:
-            out = _translate_chunk_mymemory(chunk)
+            out = _translate_chunk_google(chunk)
         except Exception as exc:
-            print(f"[Translate/MyMemory] Warning: {exc}", file=sys.stderr)
+            print(f"[Translate/Google] Warning: {exc}", file=sys.stderr)
 
         if not out:
             try:
-                out = _translate_chunk_google(chunk)
+                out = _translate_chunk_mymemory(chunk)
             except Exception as exc:
-                print(f"[Translate/Google] Warning: {exc}", file=sys.stderr)
+                print(f"[Translate/MyMemory] Warning: {exc}", file=sys.stderr)
 
+        out = _polish_minecraft_arabic(out)
         translated_lines.append(f"{prefix}{out or chunk}")
 
     return "\n".join(translated_lines)
