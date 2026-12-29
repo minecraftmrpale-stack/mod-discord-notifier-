@@ -46,8 +46,10 @@ class VillagerAI:
 
     def _default_brain(self) -> dict:
         return {
-            "version": "VillagerAI-1.0",
+            "version": "VillagerAI-2.0-IRT",
             "total_steps": 1,
+            "irt_theta": 0.0,
+            "irt_items": {},
             "feature_stats": {},
             "liked_docs": [],
             "skipped_docs": [],
@@ -107,7 +109,61 @@ class VillagerAI:
             self._ingest_tokens(tokens, liked=(reward > 0))
             self.learn_markov(text)
 
+        self.irt_update(features, liked=(reward > 0))
         self.save()
+
+    def _irt_prob(self, theta: float, a: float, b: float) -> float:
+        z = max(-10.0, min(10.0, a * (theta - b)))
+        return 1.0 / (1.0 + math.exp(-z))
+
+    def _irt_get_params(self, features: list[str], scope: str = "خفيف") -> tuple[float, float]:
+        items = self.brain.get("irt_items") or {}
+        base_b = -0.35 if scope == "خفيف" else 0.55
+        bs, as_ = [], []
+        for feat in features:
+            p = items.get(feat)
+            if p:
+                bs.append(float(p.get("b", base_b)))
+                as_.append(float(p.get("a", 1.1)))
+            else:
+                bs.append(base_b)
+                as_.append(1.1)
+        return (sum(as_) / max(1, len(as_))), (sum(bs) / max(1, len(bs)))
+
+    def irt_evaluate(self, features: list[str], scope: str = "خفيف") -> dict:
+        theta = float(self.brain.get("irt_theta") or 0.0)
+        a, b = self._irt_get_params(features, scope)
+        p = self._irt_prob(theta, a, b)
+        info = (a * a) * p * (1.0 - p)
+        return {
+            "theta": round(theta, 2),
+            "a": round(a, 2),
+            "b": round(b, 2),
+            "prob_pct": int(round(max(5.0, min(98.0, p * 100.0)))),
+            "fisher_info": round(info, 3),
+        }
+
+    def irt_update(self, features: list[str], liked: bool) -> None:
+        y = 1.0 if liked else 0.0
+        lr_theta = 0.18
+        lr_b = 0.12
+        lr_a = 0.05
+        theta = float(self.brain.get("irt_theta") or 0.0)
+        items = self.brain.setdefault("irt_items", {})
+
+        for feat in features:
+            p_rec = items.setdefault(feat, {"a": 1.1, "b": 0.0})
+            a = float(p_rec.get("a", 1.1))
+            b = float(p_rec.get("b", 0.0))
+            prob = self._irt_prob(theta, a, b)
+            err = y - prob
+            theta = max(-3.0, min(3.0, theta + lr_theta * a * err))
+            b = max(-3.0, min(3.0, b - lr_b * a * err))
+            a = max(0.4, min(2.5, a + lr_a * (theta - b) * err))
+            p_rec["a"] = round(a, 4)
+            p_rec["b"] = round(b, 4)
+
+        self.brain["irt_theta"] = round(theta, 4)
 
     def _ingest_tokens(self, tokens: list[str], liked: bool) -> None:
         unique_t = set(tokens)
@@ -153,7 +209,9 @@ class VillagerAI:
         skip_sim = max((self._cosine(cand_vec, self._tfidf_vec(d)) for d in skipped_docs), default=0.0)
         return round(like_sim - 0.85 * skip_sim, 4)
 
-    def score_candidate(self, features: list[str], text: str, avoid_text: str = "") -> tuple[float, int]:
+    def score_candidate(self, features: list[str], text: str, avoid_text: str = "", scope: str = "خفيف") -> tuple[float, int]:
+        irt = self.irt_evaluate(features, scope=scope)
+        p_like = irt["prob_pct"] / 100.0
         sem = self.semantic_preference_score(text)
         ucb = self.ucb_score(features, semantic_prior=sem)
         mmr_penalty = 0.0
@@ -161,8 +219,9 @@ class VillagerAI:
             v_cand = self._tfidf_vec(tokenize(text))
             v_avoid = self._tfidf_vec(tokenize(avoid_text))
             mmr_penalty = 0.45 * self._cosine(v_cand, v_avoid)
-        raw = 0.65 * ucb + 0.35 * (sem + 1.0) - mmr_penalty
-        conf = int(max(55, min(98, round(50 + 45 * (1 / (1 + math.exp(-1.1 * (raw - 0.7))))))))
+        raw = 0.45 * ucb + 0.25 * (sem + 1.0) + 0.30 * (p_like + 0.4 * irt["fisher_info"]) - mmr_penalty
+        sig_conf = 50 + 45 * (1 / (1 + math.exp(-1.1 * (raw - 0.7))))
+        conf = int(max(55, min(98, round(0.55 * irt["prob_pct"] + 0.45 * sig_conf))))
         return round(raw, 4), conf
 
     def learn_markov(self, text: str) -> None:
@@ -217,7 +276,7 @@ class VillagerAI:
             if scope == "خفيف"
             else "يُنفّذ بنظام تفاعل متوسط مع إعداد Config بسيط لحفظ توازن السرفايفل."
         )
-        return f"هذه الفكرة «{mode_label}» لعنصر {item_ar}: {angle} {impl} (ثقة VillagerAI المحلي: `{confidence_pct}%`)."
+        return f"هذه الفكرة «{mode_label}» لعنصر {item_ar}: {angle} {impl} (ثقة IRT+AI المحلي: `{confidence_pct}%`)."
 
 
 _SINGLETON: VillagerAI | None = None
