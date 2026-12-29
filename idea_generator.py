@@ -1003,11 +1003,9 @@ def generate_vanilla_combo_idea(seen: set[str], weights: dict, avoid_text: str =
         if combo_id not in seen and combo_id not in picked_ids:
             picked_ids.add(combo_id)
             fn_ar = _compose_arabic_idea(item_ar, is_fem, verb_m, verb_f, suffix, tgt_ar, cond_ar)
-            score, conf = ai.score_candidate(
-                [f"item:{item_key}", f"act:{act_key}", f"tgt:{tgt_key}", f"cond:{cond_key}"],
-                fn_ar,
-                avoid_text=avoid_text,
-            )
+            feats = [f"item:{item_key}", f"act:{act_key}", f"tgt:{tgt_key}", f"cond:{cond_key}"]
+            score, conf = ai.score_candidate(feats, fn_ar, avoid_text=avoid_text, scope=weight_tag)
+            irt_meta = ai.irt_evaluate(feats, scope=weight_tag)
             candidates.append(
                 {
                     "id": combo_id,
@@ -1020,6 +1018,7 @@ def generate_vanilla_combo_idea(seen: set[str], weights: dict, avoid_text: str =
                     "trigger_ar": GAMEPLAY_TRIGGERS.get(act_key, "عند الاستخدام بالزر الأيمن مع Cooldown قصير"),
                     "ai_score": score,
                     "ai_confidence": conf,
+                    "irt": irt_meta,
                 }
             )
             if len(candidates) >= 6:
@@ -1035,11 +1034,9 @@ def generate_vanilla_combo_idea(seen: set[str], weights: dict, avoid_text: str =
     tgt_ar = VANILLA_TARGETS[tgt_key]
     cond_key, cond_ar = random.choice(VANILLA_CONDITIONS)
     fn_ar = _compose_arabic_idea(item_ar, is_fem, verb_m, verb_f, suffix, tgt_ar, cond_ar)
-    score, conf = ai.score_candidate(
-        [f"item:{item_key}", f"act:{act_key}", f"tgt:{tgt_key}", f"cond:{cond_key}"],
-        fn_ar,
-        avoid_text=avoid_text,
-    )
+    feats = [f"item:{item_key}", f"act:{act_key}", f"tgt:{tgt_key}", f"cond:{cond_key}"]
+    score, conf = ai.score_candidate(feats, fn_ar, avoid_text=avoid_text, scope=weight_tag)
+    irt_meta = ai.irt_evaluate(feats, scope=weight_tag)
     return {
         "id": f"combo:{item_key}:{act_key}:{tgt_key}:{cond_key}:{int(time.time())}",
         "item_key": item_key,
@@ -1051,6 +1048,7 @@ def generate_vanilla_combo_idea(seen: set[str], weights: dict, avoid_text: str =
         "trigger_ar": GAMEPLAY_TRIGGERS.get(act_key, "عند الاستخدام بالزر الأيمن مع Cooldown قصير"),
         "ai_score": score,
         "ai_confidence": conf,
+        "irt": irt_meta,
     }
 
 
@@ -1508,7 +1506,15 @@ def post_idea_pack_with_poll(pack: dict) -> tuple[int, str]:
 
     deduction = (pack.get("deduction") or "").strip()
     if deduction:
-        desc_lines.append(f"\n{RLM}🤖 **استنتاج VillagerAI v1.0 المحلي (بدون API خارجي):**\n{deduction}")
+        irt_info = c1.get("irt") or {}
+        irt_tag = ""
+        if irt_info:
+            irt_tag = (
+                f"\n{RLM}📐 **قياس IRT الذكي (Item Response Theory):** "
+                f"θ=`{irt_info.get('theta', 0.0)}` • الصعوبة b=`{irt_info.get('b', 0.0)}` • "
+                f"احتمال الإعجاب=`{irt_info.get('prob_pct', 50)}%` • المعلومة I=`{irt_info.get('fisher_info', 0.0)}`"
+            )
+        desc_lines.append(f"\n{RLM}🤖 **استنتاج VillagerAI v2.0 (Intelligent IRT المحلي):**\n{deduction}{irt_tag}")
     else:
         desc_lines.append(f"\n{RLM}{vr.pick_reply('iq')}")
     cot_summary = (pack.get("cot_summary") or "").strip()
