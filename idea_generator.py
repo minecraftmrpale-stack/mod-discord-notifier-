@@ -1869,32 +1869,12 @@ def post_idea_pack_with_poll(pack: dict) -> tuple[int, str]:
             desc_lines.append(f"{RLM}{awareness['thought_ar']}{mem_tag}")
 
     evo = load_evolution()
-    total_words = get_total_vocab_count(evo)
     sm = evo.get("self_model") or {}
     mood = get_villager_mood(evo)
     rank = get_villager_rank(int(sm.get("xp", 10)))
     desc_lines.append(
         f"\n{RLM}🫀 **حالة القروي:** {rank} • {mood} | الخوف `{sm.get('fear_level', 25)}%` • الولاء `{sm.get('loyalty', 75)}%` • XP `{sm.get('xp', 10)}`"
     )
-
-    ar_spark = pick_arabic_saudi_spark(evo)
-    if ar_spark:
-        ar_w, ar_desc = ar_spark
-        desc_lines.append(f"{RLM}🇸🇦 **من قاموس القروي العربي/السعودي:** «**{ar_w}**» — _{ar_desc}_")
-
-    reused_word = pick_learned_word_spark(evo)
-    if reused_word:
-        en_w, ar_m = reused_word
-        desc_lines.append(f"{RLM}💡 **إلهام من قاموسه المتعلّم:** `{en_w}` = **{ar_m}**")
-
-    newly_learned = [
-        (w, m)
-        for (w, m) in (list(gem.get("newly_learned") or []) + list((wiki or {}).get("newly_learned") or []))
-        if w.lower() != m.lower()
-    ]
-    if newly_learned:
-        pairs = " • ".join(f"`{w}` = **{m}**" for w, m in newly_learned)
-        desc_lines.append(f"{RLM}📖 **تعلّم اليوم:** {pairs} *(إجمالي القاموس: `{total_words}` كلمة)*")
 
     deduction = (pack.get("deduction") or "").strip()
     if deduction:
@@ -1924,7 +1904,7 @@ def post_idea_pack_with_poll(pack: dict) -> tuple[int, str]:
         "description": "\n".join(desc_lines)[:4096],
         "color": 0x10B981,
         "footer": {
-            "text": f"قروي مستعبد • 🧬 الجيل #{evo['generation']} • 📚 {total_words} كلمة • {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}"
+            "text": f"قروي مستعبد • 🧬 الجيل #{evo['generation']} • {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}"
         },
     }
     if gem.get("url"):
