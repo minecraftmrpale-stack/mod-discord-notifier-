@@ -1157,15 +1157,56 @@ def _compose_arabic_idea(item_ar: str, is_fem: bool, verb_m: str, verb_f: str, s
     return f"{base} — {cond_ar}" if cond_ar else base
 
 
-def generate_vanilla_combo_idea(seen: set[str], weights: dict, avoid_text: str = "") -> dict:
+ITEM_COOLDOWN_SECONDS = 86400  # 24 hours: never talk about the same item more than once per 24h
+
+
+def _get_cooled_down_items(state: dict, now_ts: float | None = None) -> set[str]:
+    now_ts = time.time() if now_ts is None else now_ts
+    raw = state.get("item_last_used") or {}
+    if not isinstance(raw, dict):
+        return set()
+    active = {
+        str(k): float(ts)
+        for k, ts in raw.items()
+        if isinstance(ts, (int, float)) and (now_ts - float(ts)) < ITEM_COOLDOWN_SECONDS
+    }
+    state["item_last_used"] = active
+    return set(active.keys())
+
+
+def _record_item_cooldown(state: dict, item_keys: list[str], now_ts: float | None = None) -> None:
+    now_ts = time.time() if now_ts is None else now_ts
+    _get_cooled_down_items(state, now_ts)  # prune expired (>24h)
+    used = state.setdefault("item_last_used", {})
+    for key in item_keys:
+        if key:
+            used[str(key)] = now_ts
+
+
+def generate_vanilla_combo_idea(
+    seen: set[str],
+    weights: dict,
+    avoid_text: str = "",
+    blocked_items: set[str] | None = None,
+    item_last_used: dict | None = None,
+) -> dict:
     """Endless combinatorial Vanilla idea generator (50,000+ fluent ideas) ranked by VillagerAI (UCB1 + TF-IDF + MMR)."""
     item_w = weights.get("items") or {}
     act_w = weights.get("actions") or {}
     ai = vai.get_ai()
+    blocked = set(blocked_items or ())
+
+    # Strictly exclude any item talked about in the last 24 hours (or earlier in this same pack)
+    available_items = [it for it in VANILLA_ITEMS if it[0] not in blocked]
+    if not available_items:
+        # Only reached if ALL items were already used inside 24h: pick least-recently-used items
+        last_map = item_last_used or {}
+        sorted_items = sorted(VANILLA_ITEMS, key=lambda it: float(last_map.get(it[0], 0.0)))
+        available_items = sorted_items[: max(1, min(3, len(sorted_items)))]
 
     candidates = []
-    for _ in range(45):
-        item_key, item_ar, is_fem, why_vanilla = _weighted_choice(VANILLA_ITEMS, item_w)
+    for _ in range(60):
+        item_key, item_ar, is_fem, why_vanilla = _weighted_choice(available_items, item_w)
         act_key, verb_m, verb_f, suffix, weight_tag, compat_targets = _weighted_choice(VANILLA_ACTIONS, act_w)
         tgt_key = random.choice(compat_targets)
         cond_key, cond_ar = random.choice(VANILLA_CONDITIONS)
@@ -1204,7 +1245,7 @@ def generate_vanilla_combo_idea(seen: set[str], weights: dict, avoid_text: str =
         candidates.sort(key=lambda c: c["ai_score"], reverse=True)
         return candidates[0]
 
-    item_key, item_ar, is_fem, why_vanilla = random.choice(VANILLA_ITEMS)
+    item_key, item_ar, is_fem, why_vanilla = random.choice(available_items)
     act_key, verb_m, verb_f, suffix, weight_tag, compat_targets = random.choice(VANILLA_ACTIONS)
     tgt_key = random.choice(compat_targets)
     cond_key, cond_ar = random.choice(VANILLA_CONDITIONS)
@@ -1400,11 +1441,24 @@ def build_idea_pack(seen: set[str], state: dict) -> dict:
         evo = load_evolution()
     weights = {"items": evo.get("item_weights") or {}, "actions": evo.get("action_weights") or {}}
     local_seen = set(seen)
+    blocked_items = _get_cooled_down_items(state)
+    item_last_used = state.get("item_last_used") or {}
 
-    combo1 = generate_vanilla_combo_idea(local_seen, weights)
+    combo1 = generate_vanilla_combo_idea(
+        local_seen, weights, blocked_items=blocked_items, item_last_used=item_last_used
+    )
     local_seen.add(combo1["id"])
-    combo2 = generate_vanilla_combo_idea(local_seen, weights, avoid_text=combo1["function_ar"])
+    blocked_items.add(combo1["item_key"])
+
+    combo2 = generate_vanilla_combo_idea(
+        local_seen,
+        weights,
+        avoid_text=combo1["function_ar"],
+        blocked_items=blocked_items,
+        item_last_used=item_last_used,
+    )
     local_seen.add(combo2["id"])
+    blocked_items.add(combo2["item_key"])
 
     wiki_info = fetch_minecraft_wiki_info(combo1["item_key"])
 
@@ -1414,7 +1468,10 @@ def build_idea_pack(seen: set[str], state: dict) -> dict:
         icon_url = gem.get("icon_url") or ""
         banner_url = gem.get("banner_url") or ""
     else:
-        combo3 = generate_vanilla_combo_idea(local_seen, weights)
+        combo3 = generate_vanilla_combo_idea(
+            local_seen, weights, blocked_items=blocked_items, item_last_used=item_last_used
+        )
+        blocked_items.add(combo3["item_key"])
         gem = {
             "id": combo3["id"],
             "is_combo_fallback": True,
@@ -1802,6 +1859,11 @@ def _save_pack_to_state(state: dict, pack: dict, msg_id: str) -> None:
         "combo1": {"item_key": pack["combo1"]["item_key"], "action_key": pack["combo1"]["action_key"]},
         "combo2": {"item_key": pack["combo2"]["item_key"], "action_key": pack["combo2"]["action_key"]},
     }
+    used_keys = [pack["combo1"]["item_key"], pack["combo2"]["item_key"]]
+    gem_info = pack.get("gem") or {}
+    if gem_info.get("is_combo_fallback") and gem_info.get("combo"):
+        used_keys.append(gem_info["combo"].get("item_key", ""))
+    _record_item_cooldown(state, used_keys)
     save_state(state)
 
 
