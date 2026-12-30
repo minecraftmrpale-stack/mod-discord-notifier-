@@ -1280,30 +1280,24 @@ def _is_semantically_duplicate(candidate_text: str, recent_texts: list[str], thr
     return False
 
 
-ITEM_COOLDOWN_SECONDS = 86400  # 24 hours: never talk about the same item more than once per 24h
+ITEM_COOLDOWN_IDEAS = 10  # Don't reuse the same item until after 10 ideas (optional after that)
 
 
-def _get_cooled_down_items(state: dict, now_ts: float | None = None) -> set[str]:
-    now_ts = time.time() if now_ts is None else now_ts
-    raw = state.get("item_last_used") or {}
-    if not isinstance(raw, dict):
+def _get_cooled_down_items(state: dict) -> set[str]:
+    recent = state.get("recent_item_keys") or []
+    if not isinstance(recent, list):
         return set()
-    active = {
-        str(k): float(ts)
-        for k, ts in raw.items()
-        if isinstance(ts, (int, float)) and (now_ts - float(ts)) < ITEM_COOLDOWN_SECONDS
-    }
-    state["item_last_used"] = active
-    return set(active.keys())
+    active = [str(k) for k in recent if k][-ITEM_COOLDOWN_IDEAS:]
+    state["recent_item_keys"] = active
+    return set(active)
 
 
-def _record_item_cooldown(state: dict, item_keys: list[str], now_ts: float | None = None) -> None:
-    now_ts = time.time() if now_ts is None else now_ts
-    _get_cooled_down_items(state, now_ts)  # prune expired (>24h)
-    used = state.setdefault("item_last_used", {})
+def _record_item_cooldown(state: dict, item_keys: list[str]) -> None:
+    recent = list(state.get("recent_item_keys") or [])
     for key in item_keys:
         if key:
-            used[str(key)] = now_ts
+            recent.append(str(key))
+    state["recent_item_keys"] = recent[-ITEM_COOLDOWN_IDEAS:]
 
 
 def generate_vanilla_combo_idea(
@@ -1321,13 +1315,10 @@ def generate_vanilla_combo_idea(
     blocked = set(blocked_items or ())
     recent_pool = list(recent_texts or ())
 
-    # Strictly exclude any item talked about in the last 24 hours (or earlier in this same pack)
+    # Strictly exclude items used in the last 10 ideas (or earlier in this same pack)
     available_items = [it for it in VANILLA_ITEMS if it[0] not in blocked]
     if not available_items:
-        # Only reached if ALL items were already used inside 24h: pick least-recently-used items
-        last_map = item_last_used or {}
-        sorted_items = sorted(VANILLA_ITEMS, key=lambda it: float(last_map.get(it[0], 0.0)))
-        available_items = sorted_items[: max(1, min(3, len(sorted_items)))]
+        available_items = VANILLA_ITEMS
 
     candidates = []
     for _ in range(90):
