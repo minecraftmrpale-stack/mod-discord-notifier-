@@ -2015,6 +2015,19 @@ def _save_pack_to_state(state: dict, pack: dict, msg_id: str) -> None:
     save_state(state)
 
 
+def _learn_on_reply_or_skip(reason: str, count: int = 5) -> list[tuple[str, str]]:
+    """Learns 5 new words every time the bot replies or a Skip (مرر) happens."""
+    try:
+        batch = learn_arabic_or_saudi_words(count=count)
+        if batch:
+            sample = ", ".join(w for w, _ in batch[:5])
+            print(f"[Learn/{reason}] +{len(batch)} words learned: {sample}")
+        return batch
+    except Exception as exc:
+        print(f"[Learn/{reason}] Warning: {exc}", file=sys.stderr)
+        return []
+
+
 def run_check_votes(state: dict, seen: set[str]) -> bool:
     # 1. Check pending "Want another idea?" Yes/No follow-up poll first!
     followup_id = (state.get("followup_message_id") or "").strip()
@@ -2029,6 +2042,7 @@ def run_check_votes(state: dict, seen: set[str]) -> bool:
                 state["followup_message_id"] = ""
                 save_state(state)
                 post_simple_message("🧑‍🌾 هممم! حاضر يا زعيم — لحظة أفتّش السوق وأجيب لك 3 أفكار جديدة! (10 ثوانٍ ⏳)")
+                _learn_on_reply_or_skip("reply_yes", 5)
                 time.sleep(10)
                 pack = build_idea_pack(seen, state)
                 status, new_msg_id = post_idea_pack_with_poll(pack)
@@ -2041,6 +2055,7 @@ def run_check_votes(state: dict, seen: set[str]) -> bool:
                 state["followup_message_id"] = ""
                 save_state(state)
                 post_simple_message("🧑‍🌾 تمام يا بطل! 💪 بالتوفيق في تنفيذ الفكرة — سأنتظر بهدوء حتى تطلبني! 💎")
+                _learn_on_reply_or_skip("reply_no", 5)
                 return True
 
     # 2. Check main 3-idea pack poll
@@ -2066,6 +2081,7 @@ def run_check_votes(state: dict, seen: set[str]) -> bool:
         evo_msg = evolve_on_skip(state)
         if evo_msg:
             post_simple_message(evo_msg)
+        _learn_on_reply_or_skip("skip", 5)
         print("[SkipDelay] Waiting 10 seconds before sending the new 3-idea pack...")
         time.sleep(10)
         pack = build_idea_pack(seen, state)
@@ -2085,6 +2101,7 @@ def run_check_votes(state: dict, seen: set[str]) -> bool:
         status, f_msg_id = post_vote_summary_with_followup(state.get("last_idea_title", ""), counts)
         if evo_msg:
             post_simple_message(evo_msg)
+        _learn_on_reply_or_skip("reply_vote", 5)
         if status in (200, 204):
             state["last_reported_votes"] = total_pos
             if f_msg_id:
