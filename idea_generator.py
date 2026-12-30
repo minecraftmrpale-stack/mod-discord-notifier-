@@ -490,6 +490,8 @@ def load_evolution() -> dict:
         "arabic_vocab": _load_seed_vocab_1000(),
         "concept_memory": {},
         "episodic_memory": [],
+        "mode": "learning",
+        "world_sync_count": 0,
         "self_model": {
             "fear_level": 25,
             "loyalty": 75,
@@ -582,6 +584,8 @@ def _enforce_evolution_bounds(evo: dict) -> dict:
     raw_ep = evo.get("episodic_memory") or []
     evo["episodic_memory"] = list(raw_ep)[-EVO_BOUNDS["max_episodes"] :] if isinstance(raw_ep, list) else []
 
+    evo["mode"] = "world_sync" if evo.get("mode") == "world_sync" else "learning"
+    evo["world_sync_count"] = max(0, int(evo.get("world_sync_count") or 0))
     sm = evo.get("self_model") or {}
     evo["self_model"] = {
         "fear_level": max(0, min(100, int(sm.get("fear_level", 25)))),
@@ -758,49 +762,156 @@ def _is_clean_arabic_vocab(title: str, desc: str) -> bool:
     return True
 
 
-def learn_arabic_or_saudi_word() -> tuple[str, str] | None:
-    """Learns 1 clean, useful Arabic or Saudi dialect word every minute (no biographies/junk)."""
+def _sync_live_world_trends(evo: dict, max_new: int = 5) -> list[tuple[str, str]]:
+    """Keeps the Villager up to date with the real world once static vocab is exhausted.
+    Pulls from: (1) Arabic Wikipedia today's most-read/news, (2) Minecraft Wiki recent changes,
+    (3) Modrinth newest mods. Zero API keys required.
+    """
+    ar_vocab = evo.setdefault("arabic_vocab", {})
+    added: list[tuple[str, str]] = []
+
+    def _try_add(term: str, meaning: str, source_tag: str) -> bool:
+        t = re.sub(r"\s+", " ", (term or "").strip())
+        m = re.sub(r"\s+", " ", (meaning or "").strip())
+        if not t or not m or len(t) > 36 or t.lower() == m.lower():
+            return False
+        if "هرم" in t or "هِرْم" in t or t in ar_vocab:
+            return False
+        ar_vocab[t] = f"{m[:95]} [{source_tag}]"
+        added.append((t, ar_vocab[t]))
+        return True
+
+    # 1) Arabic Wikipedia daily featured feed (most-read + live news) — up to 2 per cycle for diversity
+    ar_limit = min(2, max_new)
+    if len(added) < ar_limit:
+        try:
+            today = datetime.now(timezone.utc)
+            url = f"https://ar.wikipedia.org/api/rest_v1/feed/featured/{today.year}/{today.month:02d}/{today.day:02d}"
+            feed = _get_json(url, timeout=12)
+            for art in (feed.get("mostread") or {}).get("articles", [])[:15]:
+                if len(added) >= ar_limit:
+                    break
+                title = (art.get("normalizedtitle") or art.get("title") or "").replace("_", " ").strip()
+                desc = (art.get("description") or "").strip()
+                if not desc:
+                    extract = (art.get("extract") or "").strip()
+                    desc = extract.split(".")[0][:80].strip() if extract else ""
+                if _is_clean_arabic_vocab(title, desc):
+                    _try_add(title, desc, "ترند عربي اليوم")
+        except Exception as exc:
+            print(f"[WorldSync/ArWiki] Warning: {exc}", file=sys.stderr)
+
+    # 2) Minecraft Wiki recent changes (latest updates, items, snapshots) — up to 2 more
+    mc_target = min(len(added) + 2, max_new)
+    if len(added) < mc_target:
+        try:
+            mc_url = (
+                "https://minecraft.wiki/api.php?action=query&list=recentchanges"
+                "&rcnamespace=0&rctype=edit|new&rclimit=15&format=json"
+            )
+            mc_data = _get_json(mc_url, timeout=12)
+            for rc in (mc_data.get("query") or {}).get("recentchanges", []):
+                if len(added) >= mc_target:
+                    break
+                raw_title = (rc.get("title") or "").strip()
+                if not raw_title or "/" in raw_title or ":" in raw_title:
+                    continue
+                ar_title = translate_to_arabic(raw_title).strip()
+                if ar_title and ar_title != raw_title and "هرم" not in ar_title and "هِرْم" not in ar_title:
+                    _try_add(ar_title, f"تحديث حي في ماينكرافت ({raw_title})", "تحديث ماينكرافت")
+        except Exception as exc:
+            print(f"[WorldSync/MCWiki] Warning: {exc}", file=sys.stderr)
+
+    # 3) Modrinth newest mods (fresh modding trends)
+    if len(added) < max_new:
+        try:
+            mr_url = "https://api.modrinth.com/v2/search?index=newest&limit=10"
+            mr_data = _get_json(mr_url, timeout=12)
+            for hit in (mr_data.get("hits") or []):
+                if len(added) >= max_new:
+                    break
+                title = (hit.get("title") or "").strip()
+                desc_en = (hit.get("description") or "").strip()
+                if not title or not desc_en:
+                    continue
+                desc_ar = translate_to_arabic(desc_en[:120]).strip()
+                if desc_ar and "هرم" not in title and "هِرْم" not in title:
+                    _try_add(title, desc_ar, "مود جديد")
+        except Exception as exc:
+            print(f"[WorldSync/Modrinth] Warning: {exc}", file=sys.stderr)
+
+    if added:
+        evo["world_sync_count"] = int(evo.get("world_sync_count") or 0) + 1
+        evo.setdefault("evolution_log", []).append(
+            f"WorldSync #{evo['world_sync_count']}: +{len(added)} live world updates"
+        )
+    return added
+
+
+def learn_arabic_or_saudi_words(count: int = 5) -> list[tuple[str, str]]:
+    """Learns `count` (default 5) new Arabic/Saudi words per cycle.
+    Once the curated pool is exhausted, automatically switches to live world-sync mode
+    (Arabic Wikipedia trends + Minecraft Wiki updates + Modrinth newest mods).
+    """
     evo = load_evolution()
     ar_vocab = evo.setdefault("arabic_vocab", {})
+    sm = evo.setdefault("self_model", {})
+    learned: list[tuple[str, str]] = []
 
-    # 1) Prioritize Saudi/Arabic curated pool first so every word is genuinely useful
-    unseen_saudi = [(w, m) for w, m in SAUDI_DIALECT_POOL if w not in ar_vocab]
-    if unseen_saudi and random.random() < 0.70:
-        word, meaning = random.choice(unseen_saudi)
-        ar_vocab[word] = meaning
-        sm = evo.setdefault("self_model", {})
-        sm["xp"] = int(sm.get("xp", 10)) + 1
-        save_evolution(evo)
-        return word, meaning
+    unseen_saudi = [(w, m) for w, m in SAUDI_DIALECT_POOL if w not in ar_vocab and "هرم" not in w and "هِرْم" not in w]
 
-    # 2) Try Arabic Wikipedia up to 3 times with strict anti-biography filter
-    for _ in range(3):
-        try:
-            data = _get_json("https://ar.wikipedia.org/api/rest_v1/page/random/summary", timeout=10)
-            title = (data.get("title") or "").strip()
-            desc = (data.get("description") or "").strip()
-            if not desc:
-                extract = (data.get("extract") or "").strip()
-                desc = extract.split(".")[0][:80].strip() if extract else ""
-            if _is_clean_arabic_vocab(title, desc) and title not in ar_vocab:
-                ar_vocab[title] = desc[:90]
-                sm = evo.setdefault("self_model", {})
-                sm["xp"] = int(sm.get("xp", 10)) + 1
-                save_evolution(evo)
-                return title, desc[:90]
-        except Exception as exc:
-            print(f"[ArWiki] Warning: {exc}", file=sys.stderr)
-
-    # 3) Reliable fallback to remaining Saudi/Arabic pool
+    # Phase 1: Drain curated Saudi/Arabic pool + clean Arabic Wikipedia summaries
     if unseen_saudi:
-        word, meaning = random.choice(unseen_saudi)
-        ar_vocab[word] = meaning
-        sm = evo.setdefault("self_model", {})
-        sm["xp"] = int(sm.get("xp", 10)) + 1
-        save_evolution(evo)
-        return word, meaning
+        evo["mode"] = "learning"
+        random.shuffle(unseen_saudi)
+        while len(learned) < count and unseen_saudi:
+            word, meaning = unseen_saudi.pop()
+            if word not in ar_vocab:
+                ar_vocab[word] = meaning
+                learned.append((word, meaning))
+                sm["xp"] = int(sm.get("xp", 10)) + 1
 
-    return None
+        # Top up with clean Arabic Wikipedia random entries if needed
+        attempts = 0
+        while len(learned) < count and attempts < 6:
+            attempts += 1
+            try:
+                data = _get_json("https://ar.wikipedia.org/api/rest_v1/page/random/summary", timeout=10)
+                title = (data.get("title") or "").strip()
+                desc = (data.get("description") or "").strip()
+                if not desc:
+                    extract = (data.get("extract") or "").strip()
+                    desc = extract.split(".")[0][:80].strip() if extract else ""
+                if (
+                    _is_clean_arabic_vocab(title, desc)
+                    and title not in ar_vocab
+                    and "هرم" not in title
+                    and "هِرْم" not in title
+                ):
+                    ar_vocab[title] = desc[:90]
+                    learned.append((title, desc[:90]))
+                    sm["xp"] = int(sm.get("xp", 10)) + 1
+            except Exception as exc:
+                print(f"[ArWiki] Warning: {exc}", file=sys.stderr)
+
+    # Phase 2: Once static pool is exhausted (or batch still needs words), auto-evolve with the live world!
+    if len(learned) < count:
+        if not unseen_saudi:
+            evo["mode"] = "world_sync"
+        synced = _sync_live_world_trends(evo, max_new=count - len(learned))
+        if synced:
+            learned.extend(synced)
+            sm["xp"] = int(sm.get("xp", 10)) + len(synced)
+
+    if learned:
+        save_evolution(evo)
+    return learned
+
+
+def learn_arabic_or_saudi_word() -> tuple[str, str] | None:
+    """Backwards-compatible single-word wrapper."""
+    batch = learn_arabic_or_saudi_words(count=1)
+    return batch[0] if batch else None
 
 
 def pick_arabic_saudi_spark(evo: dict) -> tuple[str, str] | None:

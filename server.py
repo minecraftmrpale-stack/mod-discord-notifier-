@@ -7,10 +7,11 @@ import idea_generator as ig
 
 POLL_INTERVAL_S = int(os.environ.get("POLL_INTERVAL_S", "8"))
 IDEA_INTERVAL_S = int(os.environ.get("IDEA_INTERVAL_S", "7200"))  # 2 hours
-VOCAB_INTERVAL_S = int(os.environ.get("VOCAB_INTERVAL_S", "60"))  # 1 new Arabic/Saudi word every minute
+VOCAB_INTERVAL_S = int(os.environ.get("VOCAB_INTERVAL_S", "1800"))  # 5 words every 30 minutes
+VOCAB_BATCH_SIZE = int(os.environ.get("VOCAB_BATCH_SIZE", "5"))
 PORT = int(os.environ.get("PORT", "8000"))
 
-STATUS = {"started_at": time.time(), "checks": 0, "last_idea": "", "arabic_words": 0, "total_words": 0, "last_word": "", "last_error": "", "last_trigger_at": 0.0}
+STATUS = {"started_at": time.time(), "checks": 0, "last_idea": "", "arabic_words": 0, "total_words": 0, "mode": "learning", "world_sync_count": 0, "last_word": "", "last_error": "", "last_trigger_at": 0.0}
 FORCE_POST = threading.Event()
 
 
@@ -31,6 +32,7 @@ class HealthHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write("OK: Posting fresh 3-idea pack to Discord now!\n".encode("utf-8"))
             return
+
         self.send_response(200)
         self.send_header("Content-Type", "text/plain; charset=utf-8")
         self.end_headers()
@@ -38,8 +40,12 @@ class HealthHandler(BaseHTTPRequestHandler):
         evo_now = ig.load_evolution()
         ar_cnt = len(evo_now.get("arabic_vocab") or {})
         tot_cnt = ig.get_total_vocab_count(evo_now)
+        mode_now = evo_now.get("mode", "learning")
+        sync_cnt = int(evo_now.get("world_sync_count") or 0)
         STATUS["arabic_words"] = ar_cnt
         STATUS["total_words"] = tot_cnt
+        STATUS["mode"] = mode_now
+        STATUS["world_sync_count"] = sync_cnt
         body = (
             f"OK\n"
             f"uptime_s={uptime}\n"
@@ -47,6 +53,8 @@ class HealthHandler(BaseHTTPRequestHandler):
             f"last_idea={STATUS['last_idea']}\n"
             f"arabic_words={ar_cnt}\n"
             f"total_words={tot_cnt}\n"
+            f"mode={mode_now}\n"
+            f"world_sync_count={sync_cnt}\n"
             f"last_word={STATUS['last_word']}\n"
             f"last_error={STATUS['last_error']}\n"
         )
@@ -110,13 +118,20 @@ def bot_loop():
                     print(f"[Koyeb] Scheduled 3-idea pack posted: {pack['title']}", flush=True)
 
             if time.time() - last_vocab_at >= VOCAB_INTERVAL_S:
-                learned = ig.learn_arabic_or_saudi_word()
+                batch = ig.learn_arabic_or_saudi_words(count=VOCAB_BATCH_SIZE)
                 last_vocab_at = time.time()
-                if learned:
-                    w, m = learned
+                if batch:
+                    w, m = batch[-1]
+                    evo_after = ig.load_evolution()
                     STATUS["last_word"] = f"{w}: {m}"
-                    STATUS["arabic_words"] = len((ig.load_evolution().get("arabic_vocab") or {}))
-                    print(f"[Vocab/1m] Learned Arabic/Saudi word: {w} -> {m} (total={STATUS['arabic_words']})", flush=True)
+                    STATUS["arabic_words"] = len((evo_after.get("arabic_vocab") or {}))
+                    STATUS["mode"] = evo_after.get("mode", "learning")
+                    STATUS["world_sync_count"] = int(evo_after.get("world_sync_count") or 0)
+                    print(
+                        f"[Vocab/30m] mode={STATUS['mode']} learned={len(batch)} words "
+                        f"(last={w} -> {m}, total={STATUS['arabic_words']}, world_sync={STATUS['world_sync_count']})",
+                        flush=True,
+                    )
 
             STATUS["last_error"] = ""
         except Exception as exc:
