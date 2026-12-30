@@ -17,6 +17,7 @@ WEBHOOK_URL = WEBHOOK_URL.strip()
 STATE_FILE = "idea_state.json"
 EVOLUTION_FILE = "evolution_config.json"
 
+# Strict safety guardrails for bounded self-evolution
 EVO_BOUNDS = {
     "min_weight": 1,
     "max_weight": 20,
@@ -25,10 +26,10 @@ EVO_BOUNDS = {
     "max_dl_floor": 1000,
     "max_dl_ceil": 5000,
     "max_learned_banned": 100,
-    "max_log_entries": 30,
     "max_vocab": 5000,
     "max_arabic_vocab": 10000,
     "max_episodes": 100,
+    "max_log_entries": 30,
     "allowed_sorts": ("updated", "follows", "newest"),
 }
 
@@ -101,7 +102,6 @@ SAUDI_DIALECT_POOL = [
     ("سلس", "سهل وبسيط بدون تعقيد (عربي)"),
 ]
 
-
 VOCAB_STOPWORDS = {
     "this", "that", "with", "from", "your", "have", "will", "into", "more", "some",
     "when", "what", "which", "about", "there", "their", "them", "then", "than",
@@ -116,6 +116,7 @@ VOCAB_STOPWORDS = {
 
 UA = "idea-generator-bot/4.0 (https://github.com/minecraftmrpale-stack/mod-discord-notifier-)"
 
+# Strict Modrinth filters (avoid dev libraries & overused tropes)
 EXCLUDED_CATEGORIES = {
     "library",
     "api",
@@ -167,6 +168,8 @@ BANNED_KEYWORDS = (
     "lag",
 )
 
+# Combinatorial Vanilla Idea Matrix: [Item] + [Action] + [Result]
+# (key, arabic_name, is_feminine, why_vanilla)
 VANILLA_ITEMS = [
     ("door", "الباب (Door)", False, "عنصر موجود في كل بيت لكنه مجرد مفتاح فتح/إغلاق"),
     ("saddle", "السرج (Saddle)", False, "يُستخدم للخيول فقط ومهمل أغلب وقت اللعب"),
@@ -205,6 +208,7 @@ VANILLA_ITEMS = [
     ("torch", "المشعل (Torch)", False, "أول عنصر يصنعه كل لاعب ويمكن منحه حركة ذكية"),
 ]
 
+# (key, verb_masc, verb_fem, suffix, scope, compatible_targets)
 VANILLA_ACTIONS = [
     ("push", "يدفع", "تدفع", "بقوة إلى الخلف", "خفيف", ("mobs", "players", "projectiles", "drops")),
     ("pull", "يجذب", "تجذب", "بسلاسة نحو اللاعب", "خفيف", ("mobs", "players", "drops", "small_mobs")),
@@ -343,6 +347,7 @@ def _polish_minecraft_arabic(text: str) -> str:
 
 
 def translate_to_arabic(text: str) -> str:
+    """Uses Google Translate FIRST (no account, Minecraft glossary polish), with MyMemory as automatic fallback."""
     clean = (text or "").strip()
     if not clean or _is_mostly_arabic(clean):
         return clean
@@ -363,18 +368,21 @@ def translate_to_arabic(text: str) -> str:
             continue
 
         out = ""
+        # 1) Google Translate FIRST (fast, natural, zero account)
         try:
             out = _translate_chunk_google(chunk)
         except Exception as exc:
             print(f"[Translate/Google] Warning: {exc}", file=sys.stderr)
 
+        # 2) MyMemory fallback if Google ever rate-limits Render's IP
         if not out:
             try:
                 out = _translate_chunk_mymemory(chunk)
             except Exception as exc:
                 print(f"[Translate/MyMemory] Warning: {exc}", file=sys.stderr)
 
-        out = _polish_minecraft_arabic(out)
+        if out:
+            out = _polish_minecraft_arabic(out)
         translated_lines.append(f"{prefix}{out or chunk}")
 
     return "\n".join(translated_lines)
@@ -446,6 +454,25 @@ def fetch_modrinth_project_details(slug_or_id: str) -> tuple[str, str, str, str]
         return "", "", "", ""
 
 
+def _load_seed_vocab_1000() -> dict:
+    seed_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vocab_1000.json")
+    if not os.path.exists(seed_path):
+        return {}
+    try:
+        with open(seed_path, "r", encoding="utf-8") as f:
+            raw = json.loads(f.read().strip() or "{}")
+        if not isinstance(raw, dict):
+            return {}
+        return {
+            str(k).strip(): str(v).strip()
+            for k, v in raw.items()
+            if k and v and "هرم" not in str(k) and "هِرْم" not in str(k)
+        }
+    except Exception as exc:
+        print(f"[Evolution] Warning reading {seed_path}: {exc}", file=sys.stderr)
+        return {}
+
+
 def load_evolution() -> dict:
     default = {
         "generation": 1,
@@ -460,10 +487,15 @@ def load_evolution() -> dict:
         "target_weights": {},
         "learned_banned_tags": [],
         "learned_vocab": {},
-        "arabic_vocab": {},
+        "arabic_vocab": _load_seed_vocab_1000(),
         "concept_memory": {},
         "episodic_memory": [],
-        "self_model": {"fear_level": 25, "loyalty": 75, "boat_suspicion": 40, "xp": 10},
+        "self_model": {
+            "fear_level": 25,
+            "loyalty": 75,
+            "boat_suspicion": 40,
+            "xp": 10,
+        },
         "evolution_log": ["Gen 1: Initial Villager Brain."],
     }
     if os.path.exists(EVOLUTION_FILE):
@@ -471,28 +503,34 @@ def load_evolution() -> dict:
             with open(EVOLUTION_FILE, "r", encoding="utf-8") as f:
                 loaded = json.loads(f.read().strip() or "{}")
             if isinstance(loaded, dict):
+                saved_ar = loaded.pop("arabic_vocab", None)
                 default.update(loaded)
+                if isinstance(saved_ar, dict):
+                    merged_ar = dict(default["arabic_vocab"])
+                    merged_ar.update(saved_ar)
+                    default["arabic_vocab"] = merged_ar
         except Exception as exc:
             print(f"[Evolution] Warning reading {EVOLUTION_FILE}: {exc}", file=sys.stderr)
     return _enforce_evolution_bounds(default)
 
 
 def _enforce_evolution_bounds(evo: dict) -> dict:
+    """Hard safety clamp: ensures the bot can NEVER mutate outside safe parameters."""
     evo["generation"] = max(1, int(evo.get("generation") or 1))
     evo["modrinth_min_downloads"] = max(
         EVO_BOUNDS["min_dl_floor"],
-        min(EVO_BOUNDS["min_dl_ceil"], int(evo.get("modrinth_min_downloads") or 20)),
+        min(EVO_BOUNDS["min_dl_ceil"], int(evo.get("modrinth_min_downloads") or 50)),
     )
     evo["modrinth_max_downloads"] = max(
         EVO_BOUNDS["max_dl_floor"],
-        min(EVO_BOUNDS["max_dl_ceil"], int(evo.get("modrinth_max_downloads") or 1000)),
+        min(EVO_BOUNDS["max_dl_ceil"], int(evo.get("modrinth_max_downloads") or 50000)),
     )
     if evo["modrinth_min_downloads"] >= evo["modrinth_max_downloads"]:
-        evo["modrinth_min_downloads"] = 20
-        evo["modrinth_max_downloads"] = 1000
+        evo["modrinth_min_downloads"] = 50
+        evo["modrinth_max_downloads"] = 50000
 
     valid_sorts = [s for s in (evo.get("modrinth_sort_modes") or []) if s in EVO_BOUNDS["allowed_sorts"]]
-    evo["modrinth_sort_modes"] = valid_sorts or ["newest", "updated"]
+    evo["modrinth_sort_modes"] = valid_sorts or ["updated", "follows"]
 
     for wkey in ("item_weights", "action_weights", "target_weights"):
         raw_map = evo.get(wkey) or {}
@@ -506,15 +544,17 @@ def _enforce_evolution_bounds(evo: dict) -> dict:
     ]
     raw_vocab = evo.get("learned_vocab") or {}
     if isinstance(raw_vocab, dict):
-        vocab_items = list(raw_vocab.items())[-EVO_BOUNDS["max_vocab"] :]
+        items = list(raw_vocab.items())[-EVO_BOUNDS["max_vocab"] :]
+        # Never allow tautologies like X = X
         evo["learned_vocab"] = {
-            str(k).lower(): str(v)
-            for k, v in vocab_items
+            str(k).lower(): str(v).strip()
+            for k, v in items
             if k and v and str(k).strip().lower() != str(v).strip().lower()
         }
     else:
         evo["learned_vocab"] = {}
     raw_ar = evo.get("arabic_vocab") or {}
+    seed_ar_keys = set(_load_seed_vocab_1000().keys())
     if isinstance(raw_ar, dict):
         ar_items = list(raw_ar.items())[-EVO_BOUNDS["max_arabic_vocab"] :]
         evo["arabic_vocab"] = {
@@ -524,31 +564,37 @@ def _enforce_evolution_bounds(evo: dict) -> dict:
             and v
             and str(k).strip().lower() != str(v).strip().lower()
             and "." not in str(k)
-            and not any(j in f"{k} {v}" for j in AR_WIKI_JUNK_WORDS)
+            and "هرم" not in str(k)
+            and "هِرْم" not in str(k)
+            and (
+                str(k).strip() in seed_ar_keys
+                or not any(j in f"{k} {v}" for j in AR_WIKI_JUNK_WORDS)
+            )
         }
     else:
         evo["arabic_vocab"] = {}
     raw_cm = evo.get("concept_memory") or {}
     if isinstance(raw_cm, dict):
         cm_items = list(raw_cm.items())[-500:]
-        evo["concept_memory"] = {str(k).lower(): v for k, v in cm_items if k and isinstance(v, dict)}
+        evo["concept_memory"] = {str(k): v for k, v in cm_items if k and isinstance(v, dict)}
     else:
         evo["concept_memory"] = {}
-    evo["episodic_memory"] = list(evo.get("episodic_memory") or [])[-EVO_BOUNDS["max_episodes"] :]
-    raw_sm = evo.get("self_model")
-    if not isinstance(raw_sm, dict):
-        raw_sm = {}
+    raw_ep = evo.get("episodic_memory") or []
+    evo["episodic_memory"] = list(raw_ep)[-EVO_BOUNDS["max_episodes"] :] if isinstance(raw_ep, list) else []
+
+    sm = evo.get("self_model") or {}
     evo["self_model"] = {
-        "fear_level": max(0, min(100, int(raw_sm.get("fear_level", 25)))),
-        "loyalty": max(0, min(100, int(raw_sm.get("loyalty", 75)))),
-        "boat_suspicion": max(0, min(100, int(raw_sm.get("boat_suspicion", 40)))),
-        "xp": max(0, int(raw_sm.get("xp", 10))),
+        "fear_level": max(0, min(100, int(sm.get("fear_level", 25)))),
+        "loyalty": max(0, min(100, int(sm.get("loyalty", 75)))),
+        "boat_suspicion": max(0, min(100, int(sm.get("boat_suspicion", 40)))),
+        "xp": max(0, int(sm.get("xp", 10))),
     }
     evo["evolution_log"] = list(evo.get("evolution_log") or [])[-EVO_BOUNDS["max_log_entries"] :]
     return evo
 
 
 def get_total_vocab_count(evo: dict) -> int:
+    """Single source of truth for Villager vocabulary count."""
     return len(evo.get("learned_vocab") or {}) + len(evo.get("arabic_vocab") or {})
 
 
@@ -605,6 +651,11 @@ def get_villager_mood(evo: dict) -> str:
 
 
 def learn_concept_from_wiki(title: str, raw_extract_en: str, extract_ar: str) -> dict:
+    """
+    Real Wiki-grounded self-awareness engine (zero hardcoded item names, zero hallucinations).
+    Reads the actual Minecraft Wiki text, classifies how it relates to a Minecraft Villager
+    (self / danger / village_useful / tool), and saves the learned memory in evolution_config.json.
+    """
     evo = load_evolution()
     memory = evo.setdefault("concept_memory", {})
     key = (title or "").strip().lower()
@@ -615,6 +666,7 @@ def learn_concept_from_wiki(title: str, raw_extract_en: str, extract_ar: str) ->
 
     low = f" {key} {(raw_extract_en or '').lower()} "
 
+    # Grounded semantic relation signals extracted purely from Minecraft Wiki text
     is_self = (
         key in ("villager", "villagers", "nitwit", "wandering trader")
         or ("inhabit villages" in low and "profession" in low)
@@ -645,7 +697,7 @@ def learn_concept_from_wiki(title: str, raw_extract_en: str, extract_ar: str) ->
             f"⚠️ تحذير قروي! قرأت في Minecraft Wiki عن «{title}» إشارات ({ev_ar}) — "
             "هذا يشكل خطراً حقيقياً على القرويين (أسر أو ضرر)، سأحفظه في ذاكرتي كشيء خطر!"
         )
-        sm = evo.setdefault("self_model", {"fear_level": 25, "loyalty": 75, "boat_suspicion": 40, "xp": 10})
+        sm = evo.setdefault("self_model", {})
         sm["fear_level"] = min(100, int(sm.get("fear_level", 25)) + 10)
         if "cannot control" in matched_danger or "cannot exit" in matched_danger:
             sm["boat_suspicion"] = min(100, int(sm.get("boat_suspicion", 40)) + 15)
@@ -656,7 +708,7 @@ def learn_concept_from_wiki(title: str, raw_extract_en: str, extract_ar: str) ->
             f"🏘️ إدراك القروي: من وصف Minecraft Wiki لـ «{title}» ({ev_ar})، "
             "استنتجت أنه مفيد لحياة القرية والتجارة ويمكن تطويره لمصلحة القرويين!"
         )
-        sm = evo.setdefault("self_model", {"fear_level": 25, "loyalty": 75, "boat_suspicion": 40, "xp": 10})
+        sm = evo.setdefault("self_model", {})
         sm["xp"] = int(sm.get("xp", 10)) + 3
     else:
         relation = "tool"
@@ -707,9 +759,11 @@ def _is_clean_arabic_vocab(title: str, desc: str) -> bool:
 
 
 def learn_arabic_or_saudi_word() -> tuple[str, str] | None:
+    """Learns 1 clean, useful Arabic or Saudi dialect word every minute (no biographies/junk)."""
     evo = load_evolution()
     ar_vocab = evo.setdefault("arabic_vocab", {})
 
+    # 1) Prioritize Saudi/Arabic curated pool first so every word is genuinely useful
     unseen_saudi = [(w, m) for w, m in SAUDI_DIALECT_POOL if w not in ar_vocab]
     if unseen_saudi and random.random() < 0.70:
         word, meaning = random.choice(unseen_saudi)
@@ -719,6 +773,7 @@ def learn_arabic_or_saudi_word() -> tuple[str, str] | None:
         save_evolution(evo)
         return word, meaning
 
+    # 2) Try Arabic Wikipedia up to 3 times with strict anti-biography filter
     for _ in range(3):
         try:
             data = _get_json("https://ar.wikipedia.org/api/rest_v1/page/random/summary", timeout=10)
@@ -736,6 +791,7 @@ def learn_arabic_or_saudi_word() -> tuple[str, str] | None:
         except Exception as exc:
             print(f"[ArWiki] Warning: {exc}", file=sys.stderr)
 
+    # 3) Reliable fallback to remaining Saudi/Arabic pool
     if unseen_saudi:
         word, meaning = random.choice(unseen_saudi)
         ar_vocab[word] = meaning
@@ -756,6 +812,7 @@ def pick_arabic_saudi_spark(evo: dict) -> tuple[str, str] | None:
 
 
 def learn_words_from_text(text: str, max_new: int = 2) -> list[tuple[str, str]]:
+    """Collects new meaningful words from mod text, learns their Arabic meaning, and saves them to evolution_config.json."""
     if not text:
         return []
     evo = load_evolution()
@@ -778,13 +835,13 @@ def learn_words_from_text(text: str, max_new: int = 2) -> list[tuple[str, str]]:
         meaning = translate_to_arabic(word)
         if meaning:
             meaning = meaning.split(",")[0].split("،")[0].strip()
-        if meaning and meaning.lower() != word.lower() and _is_mostly_arabic(meaning) and len(meaning) <= 32:
+        if meaning and _is_mostly_arabic(meaning) and len(meaning) <= 32 and meaning.lower() != word.lower():
             vocab[word] = meaning
             newly_learned.append((word, meaning))
+            sm = evo.setdefault("self_model", {})
+            sm["xp"] = int(sm.get("xp", 10)) + 2
 
     if newly_learned:
-        sm = evo.setdefault("self_model", {"fear_level": 25, "loyalty": 75, "boat_suspicion": 40, "xp": 10})
-        sm["xp"] = int(sm.get("xp", 10)) + 2
         save_evolution(evo)
     return newly_learned
 
@@ -805,10 +862,17 @@ def save_evolution(evo: dict) -> None:
 
 
 def evolve_on_skip(state: dict) -> str:
+    """Mutates bounded brain parameters when ideas are skipped; returns announcement text if Generation leveled up."""
     evo = load_evolution()
     evo["total_skips"] = int(evo.get("total_skips") or 0) + 1
     evo["skip_streak"] = int(evo.get("skip_streak") or 0) + 1
+    sm = evo.setdefault("self_model", {})
+    sm["fear_level"] = min(100, int(sm.get("fear_level", 25)) + 8)
+    evo.setdefault("episodic_memory", []).append(
+        {"title": state.get("last_idea_title", ""), "outcome": "skipped", "gen": evo["generation"]}
+    )
 
+    # Gently decay weights of skipped combos
     last_combos = state.get("last_combos") or {}
     for key in ("combo1", "combo2"):
         c = last_combos.get(key) or {}
@@ -822,6 +886,7 @@ def evolve_on_skip(state: dict) -> str:
     evo["generation"] = int(evo.get("generation") or 1) + 1
     if evo["skip_streak"] >= 3:
         evo["skip_streak"] = 0
+        # Shift search strategy safely within bounds
         old_min = evo["modrinth_min_downloads"]
         new_min = 250 if old_min < 200 else (800 if old_min < 600 else 50)
         evo["modrinth_min_downloads"] = new_min
@@ -836,29 +901,31 @@ def evolve_on_skip(state: dict) -> str:
     else:
         evo["evolution_log"].append(f"Gen {evo['generation']}: Evolved after skip #{evo['total_skips']}")
 
-    sm = evo.setdefault("self_model", {"fear_level": 25, "loyalty": 75, "boat_suspicion": 40, "xp": 10})
-    sm["fear_level"] = min(100, int(sm.get("fear_level", 25)) + 8)
-    evo.setdefault("episodic_memory", []).append(
-        {"title": state.get("last_idea_title", ""), "outcome": "skipped", "gen": evo["generation"]}
-    )
-
+    # Reinforce our custom local VillagerAI (negative RL reward on skipped features)
     ai = vai.get_ai()
     for key in ("combo1", "combo2"):
         c = last_combos.get(key) or {}
         ik, ak = c.get("item_key"), c.get("action_key")
-        feats = [f for f in (f"item:{ik}" if ik else "", f"act:{ak}" if ak else "") if f]
-        if feats:
-            ai.reinforce(feats, reward=-0.8, text=state.get("last_idea_title", ""))
+        if ik and ak:
+            ai.reinforce([f"item:{ik}", f"act:{ak}"], reward=-0.8, text=state.get("last_idea_title", ""))
 
     save_evolution(evo)
     return announcement
 
 
 def evolve_on_positive_vote(state: dict, counts: dict[int, int]) -> str:
+    """Reinforces winning Vanilla items/actions in evolution_config.json."""
     evo = load_evolution()
     total_new = sum(v for k, v in counts.items() if k in range(1, 6))
     evo["total_positive_votes"] = int(evo.get("total_positive_votes") or 0) + total_new
     evo["skip_streak"] = 0
+    sm = evo.setdefault("self_model", {})
+    sm["fear_level"] = max(0, int(sm.get("fear_level", 25)) - 10)
+    sm["loyalty"] = min(100, int(sm.get("loyalty", 75)) + 5)
+    sm["xp"] = int(sm.get("xp", 10)) + total_new * 5
+    evo.setdefault("episodic_memory", []).append(
+        {"title": state.get("last_idea_title", ""), "outcome": "liked", "votes": total_new, "gen": evo["generation"]}
+    )
 
     last_combos = state.get("last_combos") or {}
     for ans_id, key in [(1, "combo1"), (2, "combo2")]:
@@ -878,23 +945,19 @@ def evolve_on_positive_vote(state: dict, counts: dict[int, int]) -> str:
         evo["evolution_log"].append(note)
         announcement = f"🧬 **ارتقى القروي إلى الجيل #{evo['generation']}** بعد تعلّم ذوقكم من `{evo['total_positive_votes']}` صوت إيجابي! 🧠✨"
 
-    sm = evo.setdefault("self_model", {"fear_level": 25, "loyalty": 75, "boat_suspicion": 40, "xp": 10})
-    sm["fear_level"] = max(0, int(sm.get("fear_level", 25)) - 10)
-    sm["loyalty"] = min(100, int(sm.get("loyalty", 75)) + 5)
-    sm["xp"] = int(sm.get("xp", 10)) + total_new * 5
-    evo.setdefault("episodic_memory", []).append(
-        {"title": state.get("last_idea_title", ""), "outcome": "liked", "votes": total_new, "gen": evo["generation"]}
-    )
-
+    # Reinforce our custom local VillagerAI (positive RL reward + TF-IDF liked vector)
     ai = vai.get_ai()
     for ans_id, key in [(1, "combo1"), (2, "combo2")]:
         votes = counts.get(ans_id, 0)
         if votes > 0 and key in last_combos:
             c = last_combos[key]
             ik, ak = c.get("item_key"), c.get("action_key")
-            feats = [f for f in (f"item:{ik}" if ik else "", f"act:{ak}" if ak else "") if f]
-            if feats:
-                ai.reinforce(feats, reward=1.5 * votes, text=state.get("last_idea_title", ""))
+            if ik and ak:
+                ai.reinforce(
+                    [f"item:{ik}", f"act:{ak}"],
+                    reward=1.5 * votes,
+                    text=state.get("last_idea_title", ""),
+                )
 
     save_evolution(evo)
     return announcement
@@ -920,9 +983,11 @@ def _is_good_modrinth_hit(hit: dict, evo: dict | None = None) -> bool:
 
 
 def fetch_filtered_modrinth_gem(seen: set[str]) -> dict | None:
+    """Fetches 1 clean, non-library, non-cliché Modrinth mod using current evolution_config.json bounds."""
     evo = load_evolution()
     candidates = []
-    for index_mode in (evo.get("modrinth_sort_modes") or ["updated", "follows"])[:2]:
+    sort_modes = evo.get("modrinth_sort_modes") or ["updated", "follows"]
+    for index_mode in sort_modes[:2]:
         offset = random.choice([0, 20, 40])
         facets = urllib.parse.quote('[["project_type:mod"]]')
         url = f"https://api.modrinth.com/v2/search?facets={facets}&index={index_mode}&limit=30&offset={offset}"
@@ -975,54 +1040,54 @@ def _weighted_choice(entries: list[tuple], weights_map: dict[str, int]):
     return random.choices(entries, weights=weights, k=1)[0]
 
 
-def _compose_arabic_idea(
-    item_ar: str, is_fem: bool, verb_m: str, verb_f: str, suffix: str, tgt_ar: str, cond_ar: str = ""
-) -> str:
+def _compose_arabic_idea(item_ar: str, is_fem: bool, verb_m: str, verb_f: str, suffix: str, tgt_ar: str, cond_ar: str = "") -> str:
     verb = verb_f if is_fem else verb_m
-    if verb.endswith("بـ"):
-        base = f"{item_ar} {verb}{tgt_ar} {suffix}"
-    else:
-        base = f"{item_ar} {verb} {tgt_ar} {suffix}"
+    base = f"{item_ar} {verb}{tgt_ar} {suffix}" if verb.endswith("بـ") else f"{item_ar} {verb} {tgt_ar} {suffix}"
     return f"{base} — {cond_ar}" if cond_ar else base
 
 
 def generate_vanilla_combo_idea(seen: set[str], weights: dict, avoid_text: str = "") -> dict:
+    """Endless combinatorial Vanilla idea generator (50,000+ fluent ideas) ranked by VillagerAI (UCB1 + TF-IDF + MMR)."""
     item_w = weights.get("items") or {}
     act_w = weights.get("actions") or {}
     ai = vai.get_ai()
-    candidates: list[dict] = []
-    picked_ids: set[str] = set()
 
-    for _ in range(50):
+    candidates = []
+    for _ in range(45):
         item_key, item_ar, is_fem, why_vanilla = _weighted_choice(VANILLA_ITEMS, item_w)
         act_key, verb_m, verb_f, suffix, weight_tag, compat_targets = _weighted_choice(VANILLA_ACTIONS, act_w)
         tgt_key = random.choice(compat_targets)
-        tgt_ar = VANILLA_TARGETS[tgt_key]
         cond_key, cond_ar = random.choice(VANILLA_CONDITIONS)
+        tgt_ar = VANILLA_TARGETS[tgt_key]
         combo_id = f"combo:{item_key}:{act_key}:{tgt_key}:{cond_key}"
-        if combo_id not in seen and combo_id not in picked_ids:
-            picked_ids.add(combo_id)
-            fn_ar = _compose_arabic_idea(item_ar, is_fem, verb_m, verb_f, suffix, tgt_ar, cond_ar)
-            feats = [f"item:{item_key}", f"act:{act_key}", f"tgt:{tgt_key}", f"cond:{cond_key}"]
-            score, conf = ai.score_candidate(feats, fn_ar, avoid_text=avoid_text, scope=weight_tag)
-            irt_meta = ai.irt_evaluate(feats, scope=weight_tag)
-            candidates.append(
-                {
-                    "id": combo_id,
-                    "item_key": item_key,
-                    "action_key": act_key,
-                    "item_ar": item_ar,
-                    "function_ar": fn_ar,
-                    "why_vanilla": why_vanilla,
-                    "scope": weight_tag,
-                    "trigger_ar": GAMEPLAY_TRIGGERS.get(act_key, "عند الاستخدام بالزر الأيمن مع Cooldown قصير"),
-                    "ai_score": score,
-                    "ai_confidence": conf,
-                    "irt": irt_meta,
-                }
-            )
-            if len(candidates) >= 6:
-                break
+        if combo_id in seen:
+            continue
+        fn_ar = _compose_arabic_idea(item_ar, is_fem, verb_m, verb_f, suffix, tgt_ar, cond_ar)
+        feats = [f"item:{item_key}", f"act:{act_key}", f"tgt:{tgt_key}", f"cond:{cond_key}"]
+        raw_score, conf_pct = ai.score_candidate(
+            feats,
+            fn_ar,
+            avoid_text=avoid_text,
+            scope=weight_tag,
+        )
+        irt_meta = ai.irt_evaluate(feats, scope=weight_tag)
+        candidates.append(
+            {
+                "id": combo_id,
+                "item_key": item_key,
+                "action_key": act_key,
+                "item_ar": item_ar,
+                "function_ar": fn_ar,
+                "trigger_ar": GAMEPLAY_TRIGGERS.get(act_key, "عند الاستخدام بالزر الأيمن مع Cooldown قصير"),
+                "why_vanilla": why_vanilla,
+                "scope": weight_tag,
+                "ai_score": raw_score,
+                "ai_confidence": conf_pct,
+                "irt": irt_meta,
+            }
+        )
+        if len(candidates) >= 6:
+            break
 
     if candidates:
         candidates.sort(key=lambda c: c["ai_score"], reverse=True)
@@ -1031,24 +1096,25 @@ def generate_vanilla_combo_idea(seen: set[str], weights: dict, avoid_text: str =
     item_key, item_ar, is_fem, why_vanilla = random.choice(VANILLA_ITEMS)
     act_key, verb_m, verb_f, suffix, weight_tag, compat_targets = random.choice(VANILLA_ACTIONS)
     tgt_key = random.choice(compat_targets)
-    tgt_ar = VANILLA_TARGETS[tgt_key]
     cond_key, cond_ar = random.choice(VANILLA_CONDITIONS)
+    tgt_ar = VANILLA_TARGETS[tgt_key]
     fn_ar = _compose_arabic_idea(item_ar, is_fem, verb_m, verb_f, suffix, tgt_ar, cond_ar)
-    feats = [f"item:{item_key}", f"act:{act_key}", f"tgt:{tgt_key}", f"cond:{cond_key}"]
-    score, conf = ai.score_candidate(feats, fn_ar, avoid_text=avoid_text, scope=weight_tag)
-    irt_meta = ai.irt_evaluate(feats, scope=weight_tag)
+    raw_score, conf_pct = ai.score_candidate(
+        [f"item:{item_key}", f"act:{act_key}", f"tgt:{tgt_key}", f"cond:{cond_key}"],
+        fn_ar,
+        avoid_text=avoid_text,
+    )
     return {
         "id": f"combo:{item_key}:{act_key}:{tgt_key}:{cond_key}:{int(time.time())}",
         "item_key": item_key,
         "action_key": act_key,
         "item_ar": item_ar,
         "function_ar": fn_ar,
+        "trigger_ar": GAMEPLAY_TRIGGERS.get(act_key, "عند الاستخدام بالزر الأيمن مع Cooldown قصير"),
         "why_vanilla": why_vanilla,
         "scope": weight_tag,
-        "trigger_ar": GAMEPLAY_TRIGGERS.get(act_key, "عند الاستخدام بالزر الأيمن مع Cooldown قصير"),
-        "ai_score": score,
-        "ai_confidence": conf,
-        "irt": irt_meta,
+        "ai_score": raw_score,
+        "ai_confidence": conf_pct,
     }
 
 
@@ -1071,6 +1137,7 @@ def save_state(state: dict) -> None:
 
 
 def fetch_minecraft_wiki_info(item_key: str) -> dict | None:
+    """Searches the free official Minecraft Wiki API (minecraft.wiki) for the Vanilla item."""
     if not item_key:
         return None
     wiki_title = item_key.replace("_", " ").title()
@@ -1098,8 +1165,8 @@ def fetch_minecraft_wiki_info(item_key: str) -> dict | None:
                 "url": fullurl,
                 "extract_en": extract[:350],
                 "extract_ar": extract_ar or extract,
-                "newly_learned": learned,
                 "awareness": awareness,
+                "newly_learned": learned,
             }
     except Exception as exc:
         print(f"[MinecraftWiki] Warning for {wiki_title}: {exc}", file=sys.stderr)
@@ -1107,20 +1174,28 @@ def fetch_minecraft_wiki_info(item_key: str) -> dict | None:
 
 
 def deduce_insight_from_web(combo1: dict, wiki: dict | None, gem: dict | None) -> str:
-    wiki_ar = (wiki or {}).get("extract_ar") or ""
+    """100% custom local VillagerAI v1.0 deduction (UCB1 + TF-IDF + Wiki Grounding, zero external LLM APIs)."""
+    wiki_text = (wiki or {}).get("extract_ar") or ""
     relation = ((wiki or {}).get("awareness") or {}).get("relation") or "tool"
-    confidence_pct = int(combo1.get("ai_confidence") or 75)
+    conf = int(combo1.get("ai_confidence") or 78)
     return vai.get_ai().deduce_grounded_arabic(
         item_ar=combo1["item_ar"],
         function_ar=combo1["function_ar"],
-        scope=combo1["scope"],
-        wiki_ar=wiki_ar,
+        scope=combo1.get("scope", "خفيف"),
+        wiki_ar=wiki_text,
         relation=relation,
-        confidence_pct=confidence_pct,
+        confidence_pct=conf,
     )
 
 
 def run_chain_of_thought_review(pack: dict, seen: set[str], weights: dict) -> dict:
+    """
+    Real working 4-step Chain-of-Thought + Self-Correction before sending to Discord:
+    1) Observe & verify pack diversity (no duplicate items/actions between Idea #1 & #2)
+    2) Verify Arabic translation quality on Modrinth gem (auto-retry if English leaked)
+    3) Audit deduction for hallucination / prompt-leak / non-Arabic text (auto-repair if flawed)
+    4) Verify grammar & Discord payload bounds (poll labels <= 55 chars, clean Arabic prepositions)
+    """
     fixes: list[str] = []
     checks_passed = 0
     total_checks = 4
@@ -1130,6 +1205,7 @@ def run_chain_of_thought_review(pack: dict, seen: set[str], weights: dict) -> di
     gem = pack["gem"]
     wiki = pack.get("wiki")
 
+    # Step 1: Diversity & Semantic Sanity Check
     print("[CoT Step 1/4] Checking diversity between Idea #1 and Idea #2...")
     if c1["item_key"] == c2["item_key"] or c1["action_key"] == c2["action_key"]:
         local_seen = set(seen) | {c1["id"], c2["id"]}
@@ -1143,6 +1219,7 @@ def run_chain_of_thought_review(pack: dict, seen: set[str], weights: dict) -> di
                 break
     checks_passed += 1
 
+    # Step 2: Modrinth Translation & Arabic Quality Check
     print("[CoT Step 2/4] Auditing Modrinth summary Arabic translation...")
     if not gem.get("is_combo_fallback"):
         sum_ar = (gem.get("summary_ar") or "").strip()
@@ -1154,7 +1231,8 @@ def run_chain_of_thought_review(pack: dict, seen: set[str], weights: dict) -> di
                 print("[CoT Step 2/4] Auto-fixed English summary -> Arabic.")
     checks_passed += 1
 
-    print("[CoT Step 3/4] Auditing deduction for hallucinations or prompt leaks...")
+    # Step 3: Anti-Hallucination, Prompt-Leak & Title-Deduction Consistency Audit
+    print("[CoT Step 3/4] Auditing deduction for hallucinations and consistency with Idea #1...")
     deduction = (pack.get("deduction") or "").strip()
     bad_markers = ("قاعدة صارمة", "أنت قروي ماين كرافت", "حقيقة Minecraft Wiki عن", "402", "error", "http")
     item_ar_base = c1["item_ar"].split("(")[0].strip()
@@ -1179,9 +1257,10 @@ def run_chain_of_thought_review(pack: dict, seen: set[str], weights: dict) -> di
                 f"فكرة «{c1['function_ar']}» تمنح {c1['item_ar']} استخداماً حقيقياً وممتعاً في السرفايفل دون تعقيد."
             )
         fixes.append("توحيد الاستنتاج مع الفكرة #1 ومنع الهلوسة")
-        print("[CoT Step 3/4] Replaced flawed deduction with strict Wiki-grounded deduction.")
+        print("[CoT Step 3/4] Replaced inconsistent/flawed deduction with strict Wiki-grounded deduction.")
     checks_passed += 1
 
+    # Step 4: Arabic Grammar & Connecting Preposition Polish
     print("[CoT Step 4/4] Polishing Arabic prepositions and final payload bounds...")
     for key in ("combo1", "combo2"):
         fn = pack[key]["function_ar"]
@@ -1203,6 +1282,7 @@ def run_chain_of_thought_review(pack: dict, seen: set[str], weights: dict) -> di
 
 
 def build_idea_pack(seen: set[str], state: dict) -> dict:
+    """Builds a 3-idea pack: 2 grammatical Vanilla combos + 1 filtered Modrinth gem + Minecraft Wiki + live web deduction."""
     evo = load_evolution()
     if not evo.get("arabic_vocab"):
         learn_arabic_or_saudi_word()
@@ -1214,6 +1294,7 @@ def build_idea_pack(seen: set[str], state: dict) -> dict:
     local_seen.add(combo1["id"])
     combo2 = generate_vanilla_combo_idea(local_seen, weights, avoid_text=combo1["function_ar"])
     local_seen.add(combo2["id"])
+
     wiki_info = fetch_minecraft_wiki_info(combo1["item_key"])
 
     gem = fetch_filtered_modrinth_gem(local_seen)
@@ -1306,6 +1387,7 @@ def delete_webhook_message(message_id: str) -> None:
 
 
 def record_vote_weights(state: dict, counts: dict[int, int]) -> None:
+    """Boosts item/action weights in state.json when voters like Idea #1 or #2."""
     weights = state.setdefault("weights", {"items": {}, "actions": {}})
     item_w = weights.setdefault("items", {})
     act_w = weights.setdefault("actions", {})
@@ -1322,6 +1404,7 @@ def record_vote_weights(state: dict, counts: dict[int, int]) -> None:
 
 
 def post_vote_summary_with_followup(idea_title: str, counts: dict[int, int]) -> tuple[int, str]:
+    """Celebrates a positive vote and asks via a clickable Yes/No poll if the user wants another idea pack."""
     positive = {k: v for k, v in counts.items() if k in range(1, 6) and v > 0}
     total = sum(positive.values())
     if total == 0:
@@ -1339,7 +1422,7 @@ def post_vote_summary_with_followup(idea_title: str, counts: dict[int, int]) -> 
     payload = {
         "content": "\n".join(lines)[:2000],
         "poll": {
-            "question": {"text": "هِرْم! 🎉 هل تريدني أجيب لك 3 أفكار جديدة الآن؟"},
+            "question": {"text": "هممم! 🎉 هل تريدني أجيب لك 3 أفكار جديدة الآن؟"},
             "answers": [
                 {"poll_media": {"text": "نعم — هات 3 أفكار جديدة الآن!", "emoji": {"name": "✅"}}},
                 {"poll_media": {"text": "لا — خلّنا نركّز على هذه الفكرة", "emoji": {"name": "⏸️"}}},
@@ -1383,6 +1466,7 @@ def post_simple_message(text: str) -> None:
 
 
 def fetch_poll_counts_by_id(message_id: str) -> tuple[dict[int, int] | None, bool]:
+    """Fetches poll vote counts for any webhook message_id. Returns (counts, missing)."""
     mid = (message_id or "").strip()
     if not mid or not WEBHOOK_URL:
         return None, True
@@ -1408,6 +1492,7 @@ def fetch_poll_counts_by_id(message_id: str) -> tuple[dict[int, int] | None, boo
             counts[int(ans_id)] = int(entry.get("count") or 0)
     return counts, False
 
+
 def post_skip_notice() -> None:
     try:
         payload = {"content": vr.pick_reply("skip")}
@@ -1428,19 +1513,19 @@ def post_idea_pack_with_poll(pack: dict) -> tuple[int, str]:
     if not WEBHOOK_URL:
         raise RuntimeError("IDEA_WEBHOOK_URL (or DISCORD_WEBHOOK_URL) is missing.")
 
+    RLM = "\u200F"
     c1 = pack["combo1"]
     c2 = pack["combo2"]
     gem = pack["gem"]
-    RLM = "\u200F"
 
     desc_lines = [
         f"{RLM}### 1️⃣ {c1['function_ar']}",
-        f"{RLM}• **العنصر:** {c1['item_ar']} | **الحجم:** `{c1['scope']}` | **ثقة AI:** `{c1['ai_confidence']}%`",
+        f"{RLM}• **العنصر:** {c1['item_ar']} | **الحجم:** `{c1['scope']}` | **ثقة AI:** `{c1.get('ai_confidence', 80)}%`",
         f"{RLM}• **🎯 طريقة التفعيل:** {c1.get('trigger_ar', 'بالزر الأيمن مع Cooldown قصير')}",
         f"{RLM}• **لماذا Vanilla؟** {c1['why_vanilla']}",
         "",
         f"{RLM}### 2️⃣ {c2['function_ar']}",
-        f"{RLM}• **العنصر:** {c2['item_ar']} | **الحجم:** `{c2['scope']}` | **ثقة AI:** `{c2['ai_confidence']}%`",
+        f"{RLM}• **العنصر:** {c2['item_ar']} | **الحجم:** `{c2['scope']}` | **ثقة AI:** `{c2.get('ai_confidence', 80)}%`",
         f"{RLM}• **🎯 طريقة التفعيل:** {c2.get('trigger_ar', 'بالزر الأيمن مع Cooldown قصير')}",
         f"{RLM}• **لماذا Vanilla؟** {c2['why_vanilla']}",
         "",
@@ -1463,13 +1548,13 @@ def post_idea_pack_with_poll(pack: dict) -> tuple[int, str]:
         desc_lines.append(f"{RLM}### 3️⃣ {gem_badge}: {title_link}")
         desc_lines.append(f"{RLM}• **📝 الملخص:** {summary_ar}")
         if gem.get("highlights_ar"):
-            desc_lines.append(f"{RLM}**🔑 أهم النقاط:**\n{RLM}{gem['highlights_ar']}")
-        desc_lines.append(f"{RLM}• **📊 التحميلات:** `{gem.get('downloads', 0):,}` | **🏷️ التصنيف:** `{gem.get('category', '')}`")
+            desc_lines.append(f"{RLM}**🔑 أهم النقاط:**\n{gem['highlights_ar']}")
+        desc_lines.append(f"{RLM}• **📊 التحميلات:** `{dl_count:,}` | **🏷️ التصنيف:** `{gem.get('category', '')}`")
 
     wiki = pack.get("wiki")
     if wiki:
         desc_lines.append(
-            f"\n{RLM}📘 **بحث القروي في [Minecraft Wiki — {wiki['title']}]({wiki['url']}):**\n{RLM}> {wiki['extract_ar']}"
+            f"\n{RLM}📘 **بحث القروي في [Minecraft Wiki — {wiki['title']}]({wiki['url']}):**\n> {wiki['extract_ar']}"
         )
         awareness = wiki.get("awareness") or {}
         if awareness.get("thought_ar"):
@@ -1484,25 +1569,25 @@ def post_idea_pack_with_poll(pack: dict) -> tuple[int, str]:
     desc_lines.append(
         f"\n{RLM}🫀 **حالة القروي:** {rank} • {mood} | الخوف `{sm.get('fear_level', 25)}%` • الولاء `{sm.get('loyalty', 75)}%` • XP `{sm.get('xp', 10)}`"
     )
+
     ar_spark = pick_arabic_saudi_spark(evo)
     if ar_spark:
         ar_w, ar_desc = ar_spark
-        desc_lines.append(f"\n{RLM}🇸🇦 **كلمة عربية/سعودية تعلّمها القروي:** «**{ar_w}**» — _{ar_desc}_")
+        desc_lines.append(f"{RLM}🇸🇦 **من قاموس القروي العربي/السعودي:** «**{ar_w}**» — _{ar_desc}_")
+
     reused_word = pick_learned_word_spark(evo)
     if reused_word:
         en_w, ar_m = reused_word
-        desc_lines.append(
-            f"\n{RLM}💡 **إلهام من قاموسه المتعلّم:** `{en_w}` = **{ar_m}**"
-        )
+        desc_lines.append(f"{RLM}💡 **إلهام من قاموسه المتعلّم:** `{en_w}` = **{ar_m}**")
 
     newly_learned = [
         (w, m)
-        for w, m in (list(gem.get("newly_learned") or []) + list((wiki or {}).get("newly_learned") or []))
+        for (w, m) in (list(gem.get("newly_learned") or []) + list((wiki or {}).get("newly_learned") or []))
         if w.lower() != m.lower()
     ]
     if newly_learned:
         pairs = " • ".join(f"`{w}` = **{m}**" for w, m in newly_learned)
-        desc_lines.append(f"{RLM}📖 **تعلّم اليوم:** {pairs} *(قاموس القروي: `{total_words}` كلمة)*")
+        desc_lines.append(f"{RLM}📖 **تعلّم اليوم:** {pairs} *(إجمالي القاموس: `{total_words}` كلمة)*")
 
     deduction = (pack.get("deduction") or "").strip()
     if deduction:
@@ -1516,11 +1601,11 @@ def post_idea_pack_with_poll(pack: dict) -> tuple[int, str]:
             )
         desc_lines.append(f"\n{RLM}🤖 **استنتاج VillagerAI v2.0 (Intelligent IRT المحلي):**\n{deduction}{irt_tag}")
     else:
-        desc_lines.append(f"\n{RLM}{vr.pick_reply('iq')}")
+        desc_lines.append(f"\n{vr.pick_reply('iq')}")
     cot_summary = (pack.get("cot_summary") or "").strip()
     if cot_summary:
         desc_lines.append(f"{RLM}🔍 **مراجعة القروي لنفسه قبل الإرسال:** _{cot_summary}_")
-    desc_lines.append(f"\n{RLM}🙏 **رجاء القروي:** _{vr.pick_reply('beg')}_")
+    desc_lines.append(f"\n🙏 **رجاء القروي:** _{vr.pick_reply('beg')}_")
 
     author_obj = {"name": "💡 باقة 3 أفكار Vanilla + Modrinth مصفّاة"}
     if pack.get("icon_url"):
@@ -1554,7 +1639,7 @@ def post_idea_pack_with_poll(pack: dict) -> tuple[int, str]:
         "content": vr.pick_reply("intro"),
         "embeds": [embed],
         "poll": {
-            "question": {"text": "هِرْم... أي فكرة تستاهل 64 إيميرالد؟ صوّت الآن!"},
+            "question": {"text": "هممم... أي فكرة تستاهل 64 إيميرالد؟ صوّت الآن!"},
             "answers": [
                 {"poll_media": {"text": opt1, "emoji": {"name": "1️⃣"}}},
                 {"poll_media": {"text": opt2, "emoji": {"name": "2️⃣"}}},
@@ -1586,6 +1671,7 @@ def post_idea_pack_with_poll(pack: dict) -> tuple[int, str]:
         return resp.status, msg_id
 
 
+# Keep legacy alias for server.py compatibility
 def pick_idea(seen: set[str], state: dict | None = None) -> dict:
     return build_idea_pack(seen, state if state is not None else load_state())
 
@@ -1609,6 +1695,7 @@ def _save_pack_to_state(state: dict, pack: dict, msg_id: str) -> None:
 
 
 def run_check_votes(state: dict, seen: set[str]) -> bool:
+    # 1. Check pending "Want another idea?" Yes/No follow-up poll first!
     followup_id = (state.get("followup_message_id") or "").strip()
     if followup_id:
         f_counts, f_missing = fetch_poll_counts_by_id(followup_id)
@@ -1620,7 +1707,7 @@ def run_check_votes(state: dict, seen: set[str]) -> bool:
                 print("[Followup] User voted YES — waiting 10s then sending a fresh 3-idea pack!")
                 state["followup_message_id"] = ""
                 save_state(state)
-                post_simple_message("🧑‍🌾 هِرْم! حاضر يا زعيم — لحظة أفتّش السوق وأجيب لك 3 أفكار جديدة! (10 ثوانٍ ⏳)")
+                post_simple_message("🧑‍🌾 هممم! حاضر يا زعيم — لحظة أفتّش السوق وأجيب لك 3 أفكار جديدة! (10 ثوانٍ ⏳)")
                 time.sleep(10)
                 pack = build_idea_pack(seen, state)
                 status, new_msg_id = post_idea_pack_with_poll(pack)
@@ -1635,6 +1722,7 @@ def run_check_votes(state: dict, seen: set[str]) -> bool:
                 post_simple_message("🧑‍🌾 تمام يا بطل! 💪 بالتوفيق في تنفيذ الفكرة — سأنتظر بهدوء حتى تطلبني! 💎")
                 return True
 
+    # 2. Check main 3-idea pack poll
     last_msg_id, counts, missing = fetch_last_poll_counts(state)
 
     if missing:
@@ -1686,6 +1774,7 @@ def run_check_votes(state: dict, seen: set[str]) -> bool:
 
     print(f"[PollCheck] No new votes (total={total_pos}, skip=0).")
     return False
+
 
 def main() -> int:
     dry_run = "--dry-run" in sys.argv

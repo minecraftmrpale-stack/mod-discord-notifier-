@@ -4,11 +4,14 @@ All original 400 sentences are safely backed up in:
   backup_before_vocab_only/villager_replies.py
 """
 
+import json
+import pathlib
 import random
 
+# Pure word -> meaning lexicon (grouped by semantic role so the bot can compose dynamically)
 VOCAB_DICTIONARY = {
+    # Villager interjections & openers
     "interjection": {
-        "هِرْم": "صوت القروي للتفكير أو الموافقة",
         "هممم": "تعبير عن التأمّل والتركيز",
         "أبشر": "طلباتك أوامر (سعودي)",
         "كفو": "تستاهل المدح والتقدير (سعودي)",
@@ -19,6 +22,7 @@ VOCAB_DICTIONARY = {
         "تكفى": "رجاء حار من القلب (سعودي)",
         "ماشي": "موافقة بسيطة وسريعة",
     },
+    # Core nouns (Minecraft / Villager / Idea world)
     "noun": {
         "فكرة": "مقترح جديد قابل للتنفيذ",
         "مود": "إضافة تغيّر أو تطوّر ماين كرافت",
@@ -41,6 +45,7 @@ VOCAB_DICTIONARY = {
         "لقطة": "مشهد بصري جذاب للفيديو",
         "تحفة": "عمل متقن ومميز",
     },
+    # Descriptive adjectives (Arabic + Saudi dialect)
     "adj": {
         "فخم": "رائع وذو جودة عالية (سعودي)",
         "ناري": "حماسي ومثير جداً",
@@ -63,6 +68,7 @@ VOCAB_DICTIONARY = {
         "مضحك": "يصنع لحظات لطيفة",
         "ناجح": "مرشّح للتفاعل والمشاهدات",
     },
+    # Action verbs (used dynamically by the bot)
     "verb": {
         "أبحث": "أفتّش في المصادر والويكي",
         "أقترح": "أقدّم خياراً جديداً",
@@ -80,6 +86,7 @@ VOCAB_DICTIONARY = {
         "أستنتج": "أربط المعنى بالويكي",
         "أقايض": "أبادل فكرة بتصويت",
     },
+    # Connectors & short particles
     "connector": {
         "بسبب": "يدل على السبب",
         "مع": "يفيد المصاحبة",
@@ -94,12 +101,41 @@ VOCAB_DICTIONARY = {
     },
 }
 
-FLAT_DICTIONARY: dict[str, str] = {
-    word: meaning
-    for group in VOCAB_DICTIONARY.values()
-    for word, meaning in group.items()
-}
+# Load the pre-seeded 1,000+ Arabic/Saudi/Minecraft/dev dictionary (word -> meaning)
+def _load_external_vocab() -> dict[str, str]:
+    path = pathlib.Path(__file__).with_name("vocab_1000.json")
+    if not path.exists():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    cleaned: dict[str, str] = {}
+    for word, meaning in raw.items():
+        w = str(word).strip()
+        m = str(meaning).strip()
+        if not w or not m or w == m:
+            continue
+        if "هرم" in w or "هِرْم" in w:
+            continue
+        cleaned[w] = m
+    return cleaned
 
+
+SEED_VOCAB_1000: dict[str, str] = _load_external_vocab()
+
+# Flat view of all (word -> meaning) pairs (core groups + 1,000+ seed words)
+FLAT_DICTIONARY: dict[str, str] = {}
+for _group in VOCAB_DICTIONARY.values():
+    for _word, _meaning in _group.items():
+        if "هرم" not in _word and "هِرْم" not in _word:
+            FLAT_DICTIONARY[_word] = _meaning
+for _word, _meaning in SEED_VOCAB_1000.items():
+    FLAT_DICTIONARY.setdefault(_word, _meaning)
+
+# Category hints map only to single-word pools (NOT pre-written sentences)
 CATEGORY_WORD_HINTS = {
     "fire": ("فخم", "ناري", "ممتع", "قوي"),
     "gem": ("نادر", "مبتكر", "أصيل", "ذكي"),
@@ -110,7 +146,7 @@ CATEGORY_WORD_HINTS = {
     "beg": ("تكفى", "تصويت", "إيميرالد", "أنتظر"),
     "intro": ("أبحث", "أقترح", "طازج", "جديد"),
     "outro": ("أنتظر", "تصويت", "فكرة", "الآن"),
-    "greeting": ("هلا", "هِرْم", "أبشر", "سوق"),
+    "greeting": ("هلا", "هممم", "أبشر", "سوق"),
     "chat": ("هممم", "فكرة", "ذكي", "صامل"),
     "iq": ("أستنتج", "ذكي", "ميكانيك", "مفيد"),
 }
@@ -121,6 +157,7 @@ def total_replies() -> int:
 
 
 def pick_reply(category: str) -> str:
+    """Dynamically assembles a short expression strictly from single dictionary words (zero preset sentences)."""
     interj = random.choice(list(VOCAB_DICTIONARY["interjection"].keys()))
     noun = random.choice(list(VOCAB_DICTIONARY["noun"].keys()))
     adj = random.choice(list(VOCAB_DICTIONARY["adj"].keys()))
