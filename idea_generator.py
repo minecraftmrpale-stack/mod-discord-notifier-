@@ -28,7 +28,7 @@ EVO_BOUNDS = {
     "max_dl_ceil": 5000,
     "max_learned_banned": 100,
     "max_vocab": 5000,
-    "max_arabic_vocab": 10000,
+    "max_arabic_vocab": 30000,
     "max_episodes": 100,
     "max_log_entries": 30,
     "allowed_sorts": ("updated", "follows", "newest"),
@@ -598,9 +598,41 @@ def _enforce_evolution_bounds(evo: dict) -> dict:
     return evo
 
 
+_SEED_VOCAB_20K_CACHE: list[str] | None = None
+
+
+def _load_seed_vocab_20k() -> list[str]:
+    global _SEED_VOCAB_20K_CACHE
+    if _SEED_VOCAB_20K_CACHE is not None:
+        return _SEED_VOCAB_20K_CACHE
+    seed_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vocab_20k.json")
+    if not os.path.exists(seed_path):
+        _SEED_VOCAB_20K_CACHE = []
+        return _SEED_VOCAB_20K_CACHE
+    try:
+        with open(seed_path, "r", encoding="utf-8") as f:
+            raw = json.loads(f.read().strip() or "[]")
+        if isinstance(raw, list):
+            _SEED_VOCAB_20K_CACHE = [
+                str(w).strip()
+                for w in raw
+                if w and "هرم" not in str(w) and "هِرْم" not in str(w)
+            ]
+        else:
+            _SEED_VOCAB_20K_CACHE = []
+    except Exception as exc:
+        print(f"[Evolution] Warning reading {seed_path}: {exc}", file=sys.stderr)
+        _SEED_VOCAB_20K_CACHE = []
+    return _SEED_VOCAB_20K_CACHE
+
+
 def get_total_vocab_count(evo: dict) -> int:
-    """Single source of truth for Villager vocabulary count."""
-    return len(evo.get("learned_vocab") or {}) + len(evo.get("arabic_vocab") or {})
+    """Single source of truth for Villager vocabulary count (curated + learned + 20k wordlist)."""
+    ar_map = evo.get("arabic_vocab") or {}
+    learned_en = evo.get("learned_vocab") or {}
+    base_20k = _load_seed_vocab_20k()
+    extra_20k = len([w for w in base_20k if w not in ar_map]) if base_20k else 0
+    return len(learned_en) + len(ar_map) + extra_20k
 
 
 def get_villager_rank(xp: int) -> str:
@@ -1869,11 +1901,13 @@ def post_idea_pack_with_poll(pack: dict) -> tuple[int, str]:
             desc_lines.append(f"{RLM}{awareness['thought_ar']}{mem_tag}")
 
     evo = load_evolution()
+    total_words = get_total_vocab_count(evo)
     sm = evo.get("self_model") or {}
+    xp_now = int(sm.get("xp", 10))
     mood = get_villager_mood(evo)
-    rank = get_villager_rank(int(sm.get("xp", 10)))
+    rank = get_villager_rank(xp_now)
     desc_lines.append(
-        f"\n{RLM}🫀 **حالة القروي:** {rank} • {mood} | الخوف `{sm.get('fear_level', 25)}%` • الولاء `{sm.get('loyalty', 75)}%` • XP `{sm.get('xp', 10)}`"
+        f"\n{RLM}🫀 **حالة القروي:** {rank} • {mood} | الخوف `{sm.get('fear_level', 25)}%` • الولاء `{sm.get('loyalty', 75)}%` • XP `{xp_now}`"
     )
 
     deduction = (pack.get("deduction") or "").strip()
@@ -1904,7 +1938,7 @@ def post_idea_pack_with_poll(pack: dict) -> tuple[int, str]:
         "description": "\n".join(desc_lines)[:4096],
         "color": 0x10B981,
         "footer": {
-            "text": f"قروي مستعبد • 🧬 الجيل #{evo['generation']} • {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}"
+            "text": f"قروي مستعبد • 🧬 الجيل #{evo['generation']} • ⭐ {rank} (XP {xp_now}) • 📚 {total_words:,} كلمة • {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}"
         },
     }
     if gem.get("url"):

@@ -152,8 +152,24 @@ CATEGORY_WORD_HINTS = {
 }
 
 
+def _load_external_wordlist_count() -> int:
+    path = pathlib.Path(__file__).with_name("vocab_20k.json")
+    if not path.exists():
+        return 0
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(raw, list):
+            return len([w for w in raw if w and "هرم" not in str(w) and "هِرْم" not in str(w) and str(w) not in FLAT_DICTIONARY])
+    except Exception:
+        pass
+    return 0
+
+
+EXTERNAL_WORDLIST_COUNT: int = _load_external_wordlist_count()
+
+
 def total_replies() -> int:
-    return len(FLAT_DICTIONARY)
+    return len(FLAT_DICTIONARY) + EXTERNAL_WORDLIST_COUNT
 
 
 def _feminize_adj(adj: str) -> str:
