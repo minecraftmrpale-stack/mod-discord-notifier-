@@ -9,6 +9,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
+import knowledge_db as kdb
 import villager_ai as vai
 import villager_replies as vr
 
@@ -965,11 +966,103 @@ def pick_learned_word_spark(evo: dict) -> tuple[str, str] | None:
     return w, vocab[w]
 
 
+# Physical/Minecraft semantic traits for every Vanilla item (NO nonsense pairings!)
+ITEM_TRAITS: dict[str, set[str]] = {
+    "door": {"solid", "block", "wood", "defense", "redstone"},
+    "saddle": {"mount", "leather", "mobility", "control"},
+    "bundle": {"container", "leather", "storage", "lightweight"},
+    "shears": {"blade", "metal", "tool", "cut"},
+    "brush": {"soft", "tool", "clean", "wind"},
+    "spyglass": {"optics", "metal", "light", "nav"},
+    "bell": {"sound", "metal", "village", "signal", "shockwave"},
+    "chain": {"metal", "binding", "heavy", "swing"},
+    "fishing_rod": {"binding", "pull", "mobility", "swing", "water"},
+    "minecart": {"metal", "vehicle", "heavy", "mobility"},
+    "boat": {"wood", "vehicle", "water", "mobility"},
+    "cauldron": {"metal", "container", "liquid", "heat"},
+    "campfire": {"heat", "fire", "light", "smoke", "calm"},
+    "lead": {"binding", "pull", "swing", "control"},
+    "bed": {"soft", "calm", "explosion", "rest"},
+    "bucket": {"metal", "container", "liquid", "water"},
+    "compass": {"nav", "metal", "signal", "magnet"},
+    "lodestone": {"magnet", "metal", "stone", "signal", "nav"},
+    "grindstone": {"stone", "blade", "spark", "tool"},
+    "lantern": {"light", "metal", "glow", "heat", "calm"},
+    "snowball": {"cold", "projectile", "soft", "water"},
+    "clock": {"time", "metal", "signal", "calm"},
+    "goat_horn": {"sound", "shockwave", "signal", "wind"},
+    "amethyst_shard": {"sound", "crystal", "light", "glow", "signal"},
+    "feather": {"lightweight", "wind", "air", "soft"},
+    "slime_ball": {"sticky", "elastic", "bounce", "organic"},
+    "honeycomb": {"sticky", "seal", "organic", "calm", "defense"},
+    "glow_ink_sac": {"glow", "light", "liquid", "blind", "signal"},
+    "phantom_membrane": {"air", "lightweight", "glide", "soft", "defense"},
+    "nautilus_shell": {"water", "sound", "defense", "shield", "signal"},
+    "copper_ingot": {"metal", "electric", "magnet", "spark", "conduct"},
+    "flint": {"stone", "spark", "blade", "fire", "cut"},
+    "bone": {"organic", "solid", "calm", "signal"},
+    "string": {"binding", "swing", "trap", "lightweight"},
+    "torch": {"fire", "light", "heat", "spark", "calm"},
+}
+
+# Which item traits physically justify each action
+ACTION_COMPAT_TRAITS: dict[str, set[str]] = {
+    "push": {"solid", "shockwave", "wind", "heavy", "elastic", "sound", "vehicle"},
+    "pull": {"binding", "magnet", "liquid", "electric", "control"},
+    "cut": {"blade", "cut"},
+    "reflect": {"metal", "crystal", "shield", "defense", "optics", "elastic", "sound"},
+    "bounce": {"elastic", "soft", "vehicle", "wind", "shield", "projectile"},
+    "stick": {"sticky", "seal", "binding", "trap"},
+    "freeze": {"cold", "water", "crystal", "liquid"},
+    "melt": {"fire", "heat", "spark", "electric"},
+    "spin": {"wind", "air", "vehicle", "mobility", "projectile"},
+    "magnetize": {"magnet", "metal", "electric", "conduct", "nav"},
+    "absorb": {"container", "storage", "liquid", "defense", "soft", "crystal"},
+    "launch": {"elastic", "shockwave", "wind", "explosion", "vehicle", "heavy"},
+    "swing": {"binding", "swing", "mobility", "lightweight"},
+    "echo": {"sound", "crystal", "signal", "optics", "nav", "glow", "time"},
+    "swap": {"signal", "crystal", "nav", "time", "optics", "binding"},
+    "float": {"air", "lightweight", "wind", "glide", "smoke", "water"},
+    "shield": {"defense", "shield", "metal", "seal", "solid", "stone", "wood"},
+    "blind": {"glow", "light", "smoke", "spark", "sound"},
+    "ignite": {"fire", "heat", "spark", "electric"},
+    "link": {"electric", "conduct", "signal", "crystal", "glow", "magnet", "nav"},
+    "gravity": {"magnet", "crystal", "air", "shockwave", "time", "electric"},
+    "calm": {"calm", "sound", "light", "rest", "smoke"},
+}
+
+# Which item/action traits make each condition feel natural and meaningful
+CONDITION_COMPAT_TRAITS: dict[str, set[str]] = {
+    "always": set(),  # universal
+    "storm": {"water", "electric", "conduct", "metal", "wind", "sound"},
+    "caves": {"stone", "light", "glow", "sound", "signal", "magnet", "metal"},
+    "low_hp": {"defense", "shield", "calm", "soft", "rest", "fire", "light"},
+    "dark": {"light", "glow", "sound", "optics", "signal", "fire"},
+    "air": {"air", "lightweight", "wind", "glide", "elastic", "swing", "binding"},
+    "nether": {"fire", "heat", "spark", "metal", "explosion", "crystal", "shield"},
+    "crowd": {"defense", "shockwave", "sound", "fire", "explosion", "smoke"},
+    "xp_cost": {"crystal", "time", "signal", "nav", "optics", "magnet"},
+    "speed": {"mobility", "vehicle", "wind", "air", "projectile", "swing"},
+    "redstone": {"redstone", "metal", "electric", "conduct", "signal", "bell"},
+    "night": {"light", "glow", "optics", "calm", "sound", "air"},
+    "offhand": {"lightweight", "shield", "tool", "nav", "optics", "signal"},
+    "perfect": {"blade", "tool", "defense", "shield", "binding", "projectile"},
+}
+
+
 def save_evolution(evo: dict) -> None:
     evo = _enforce_evolution_bounds(evo)
     with open(EVOLUTION_FILE, "w", encoding="utf-8") as f:
         json.dump(evo, f, indent=2, ensure_ascii=False)
         f.write("\n")
+    try:
+        kdb.sync_vocab_from_dict(evo.get("arabic_vocab") or {}, source="evolution")
+        kdb.sync_concepts_from_dict(evo.get("concept_memory") or {})
+        # Optional persistent backup (only active if GITHUB_TOKEN + GITHUB_REPO env vars are set)
+        if int(evo.get("generation", 1)) % 3 == 0:
+            kdb.backup_json_to_github(EVOLUTION_FILE, EVOLUTION_FILE, "chore: sync villager evolution memory")
+    except Exception:
+        pass
 
 
 def evolve_on_skip(state: dict) -> str:
@@ -1153,8 +1246,38 @@ def _weighted_choice(entries: list[tuple], weights_map: dict[str, int]):
 
 def _compose_arabic_idea(item_ar: str, is_fem: bool, verb_m: str, verb_f: str, suffix: str, tgt_ar: str, cond_ar: str = "") -> str:
     verb = verb_f if is_fem else verb_m
-    base = f"{item_ar} {verb}{tgt_ar} {suffix}" if verb.endswith("بـ") else f"{item_ar} {verb} {tgt_ar} {suffix}"
+    if verb.endswith("بـ"):
+        # Natural Arabic prefix joining: بـ + اللاعبين -> باللاعبين (not بـاللاعبين)
+        verb_stem = verb[:-1]
+        base = f"{item_ar} {verb_stem}{tgt_ar} {suffix}"
+    else:
+        base = f"{item_ar} {verb} {tgt_ar} {suffix}"
+    base = re.sub(r"\s+", " ", base).strip()
     return f"{base} — {cond_ar}" if cond_ar else base
+
+
+def _is_semantically_duplicate(candidate_text: str, recent_texts: list[str], threshold: float = 0.55) -> bool:
+    if not candidate_text or not recent_texts:
+        return False
+    ai = vai.get_ai()
+    c_vec = ai.tfidf_vector(candidate_text) if hasattr(ai, "tfidf_vector") else None
+    c_tokens = set(re.findall(r"[\u0600-\u06FF]{2,}", candidate_text))
+    for old in recent_texts[-50:]:
+        if not old:
+            continue
+        if c_vec is not None and hasattr(ai, "cosine_sim"):
+            try:
+                if ai.cosine_sim(c_vec, ai.tfidf_vector(old)) >= threshold:
+                    return True
+                continue
+            except Exception:
+                pass
+        o_tokens = set(re.findall(r"[\u0600-\u06FF]{2,}", old))
+        if c_tokens and o_tokens:
+            overlap = len(c_tokens & o_tokens) / max(1, len(c_tokens | o_tokens))
+            if overlap >= threshold:
+                return True
+    return False
 
 
 ITEM_COOLDOWN_SECONDS = 86400  # 24 hours: never talk about the same item more than once per 24h
@@ -1189,12 +1312,14 @@ def generate_vanilla_combo_idea(
     avoid_text: str = "",
     blocked_items: set[str] | None = None,
     item_last_used: dict | None = None,
+    recent_texts: list[str] | None = None,
 ) -> dict:
-    """Endless combinatorial Vanilla idea generator (50,000+ fluent ideas) ranked by VillagerAI (UCB1 + TF-IDF + MMR)."""
+    """Physically coherent, semantically deduplicated Vanilla idea generator ranked by VillagerAI (UCB1 + TF-IDF + IRT)."""
     item_w = weights.get("items") or {}
     act_w = weights.get("actions") or {}
     ai = vai.get_ai()
     blocked = set(blocked_items or ())
+    recent_pool = list(recent_texts or ())
 
     # Strictly exclude any item talked about in the last 24 hours (or earlier in this same pack)
     available_items = [it for it in VANILLA_ITEMS if it[0] not in blocked]
@@ -1205,16 +1330,35 @@ def generate_vanilla_combo_idea(
         available_items = sorted_items[: max(1, min(3, len(sorted_items)))]
 
     candidates = []
-    for _ in range(60):
+    for _ in range(90):
         item_key, item_ar, is_fem, why_vanilla = _weighted_choice(available_items, item_w)
-        act_key, verb_m, verb_f, suffix, weight_tag, compat_targets = _weighted_choice(VANILLA_ACTIONS, act_w)
+        i_traits = ITEM_TRAITS.get(item_key, {"solid"})
+
+        # Pick ONLY actions physically compatible with this item's traits!
+        compat_actions = [
+            act for act in VANILLA_ACTIONS
+            if (i_traits & ACTION_COMPAT_TRAITS.get(act[0], set()))
+        ]
+        if not compat_actions:
+            compat_actions = VANILLA_ACTIONS
+
+        act_key, verb_m, verb_f, suffix, weight_tag, compat_targets = _weighted_choice(compat_actions, act_w)
         tgt_key = random.choice(compat_targets)
-        cond_key, cond_ar = random.choice(VANILLA_CONDITIONS)
+
+        # Pick ONLY conditions semantically compatible with this item/action!
+        compat_conds = [
+            cond for cond in VANILLA_CONDITIONS
+            if not CONDITION_COMPAT_TRAITS.get(cond[0])
+            or (i_traits & CONDITION_COMPAT_TRAITS.get(cond[0], set()))
+        ]
+        cond_key, cond_ar = random.choice(compat_conds or VANILLA_CONDITIONS)
         tgt_ar = VANILLA_TARGETS[tgt_key]
         combo_id = f"combo:{item_key}:{act_key}:{tgt_key}:{cond_key}"
         if combo_id in seen:
             continue
         fn_ar = _compose_arabic_idea(item_ar, is_fem, verb_m, verb_f, suffix, tgt_ar, cond_ar)
+        if _is_semantically_duplicate(fn_ar, recent_pool, threshold=0.58):
+            continue
         feats = [f"item:{item_key}", f"act:{act_key}", f"tgt:{tgt_key}", f"cond:{cond_key}"]
         raw_score, conf_pct = ai.score_candidate(
             feats,
@@ -1440,12 +1584,18 @@ def build_idea_pack(seen: set[str], state: dict) -> dict:
     local_seen = set(seen)
     blocked_items = _get_cooled_down_items(state)
     item_last_used = state.get("item_last_used") or {}
+    recent_texts = list(dict.fromkeys(list(state.get("recent_idea_texts") or []) + kdb.get_recent_idea_texts(50)))[-50:]
 
     combo1 = generate_vanilla_combo_idea(
-        local_seen, weights, blocked_items=blocked_items, item_last_used=item_last_used
+        local_seen,
+        weights,
+        blocked_items=blocked_items,
+        item_last_used=item_last_used,
+        recent_texts=recent_texts,
     )
     local_seen.add(combo1["id"])
     blocked_items.add(combo1["item_key"])
+    recent_texts.append(combo1["function_ar"])
 
     combo2 = generate_vanilla_combo_idea(
         local_seen,
@@ -1453,9 +1603,11 @@ def build_idea_pack(seen: set[str], state: dict) -> dict:
         avoid_text=combo1["function_ar"],
         blocked_items=blocked_items,
         item_last_used=item_last_used,
+        recent_texts=recent_texts,
     )
     local_seen.add(combo2["id"])
     blocked_items.add(combo2["item_key"])
+    recent_texts.append(combo2["function_ar"])
 
     combo3 = generate_vanilla_combo_idea(
         local_seen,
@@ -1463,6 +1615,7 @@ def build_idea_pack(seen: set[str], state: dict) -> dict:
         avoid_text=f"{combo1['function_ar']} {combo2['function_ar']}",
         blocked_items=blocked_items,
         item_last_used=item_last_used,
+        recent_texts=recent_texts,
     )
     local_seen.add(combo3["id"])
     blocked_items.add(combo3["item_key"])
@@ -1855,10 +2008,19 @@ def _save_pack_to_state(state: dict, pack: dict, msg_id: str) -> None:
         "combo2": {"item_key": pack["combo2"]["item_key"], "action_key": pack["combo2"]["action_key"]},
     }
     used_keys = [pack["combo1"]["item_key"], pack["combo2"]["item_key"]]
+    combos_to_log = [pack["combo1"], pack["combo2"]]
     gem_info = pack.get("gem") or {}
     if gem_info.get("is_combo_fallback") and gem_info.get("combo"):
         used_keys.append(gem_info["combo"].get("item_key", ""))
+        combos_to_log.append(gem_info["combo"])
     _record_item_cooldown(state, used_keys)
+    recent_list = list(state.get("recent_idea_texts") or [])
+    for c_obj in combos_to_log:
+        txt = c_obj.get("function_ar", "")
+        if txt:
+            recent_list.append(txt)
+            kdb.record_idea(c_obj.get("id", ""), c_obj.get("item_key", ""), c_obj.get("action_key", ""), txt)
+    state["recent_idea_texts"] = recent_list[-50:]
     save_state(state)
 
 

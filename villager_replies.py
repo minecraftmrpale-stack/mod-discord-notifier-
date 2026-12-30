@@ -156,33 +156,60 @@ def total_replies() -> int:
     return len(FLAT_DICTIONARY)
 
 
+def _feminize_adj(adj: str) -> str:
+    """Simple Arabic gender agreement for feminine nouns like فكرة/تجربة/صفقة/لقطة."""
+    if adj.endswith("ة"):
+        return adj
+    # Keep dialect/invariable adjectives clean if needed
+    return f"{adj}ة"
+
+
 def pick_reply(category: str) -> str:
-    """Dynamically assembles a short expression strictly from single dictionary words (zero preset sentences)."""
-    interj = random.choice(list(VOCAB_DICTIONARY["interjection"].keys()))
-    noun = random.choice(list(VOCAB_DICTIONARY["noun"].keys()))
-    adj = random.choice(list(VOCAB_DICTIONARY["adj"].keys()))
-    verb = random.choice(list(VOCAB_DICTIONARY["verb"].keys()))
-    conn = random.choice(["الآن", "اليوم", "فوراً", "بصراحة"])
+    """Context-aware, grammatically coherent Arabic builder (NO random word-salad!)."""
+    interj_pool = {
+        "intro": ("هممم", "أبشر", "هلا"),
+        "greeting": ("هلا", "أبشر", "هممم"),
+        "fire": ("كفو", "يا ساتر", "والله"),
+        "gem": ("يا ساتر", "والله", "كفو"),
+        "video": ("كفو", "أبشر", "والله"),
+        "play": ("أبشر", "ماشي", "هلا"),
+        "improve": ("هممم", "ماشي", "أبشر"),
+        "skip": ("أبشر", "ماشي", "هممم"),
+        "beg": ("تكفى", "والله", "أبشر"),
+        "iq": ("هممم", "والله"),
+    }
+    interj = random.choice(interj_pool.get(category, ("هممم", "أبشر")))
 
-    hints = CATEGORY_WORD_HINTS.get(category)
-    if hints:
-        key_word = random.choice(hints)
-        if key_word in VOCAB_DICTIONARY["verb"]:
-            verb = key_word
-        elif key_word in VOCAB_DICTIONARY["adj"]:
-            adj = key_word
-        elif key_word in VOCAB_DICTIONARY["noun"]:
-            noun = key_word
-        elif key_word in VOCAB_DICTIONARY["interjection"]:
-            interj = key_word
+    # Pair nouns with gender so adjectives ALWAYS agree properly
+    fem_nouns = ("فكرة", "صفقة", "جوهرة", "تجربة", "لقطة", "تحفة")
+    noun = random.choice(fem_nouns)
+    adj_masc = random.choice(CATEGORY_WORD_HINTS.get(category, ("ذكي", "ممتع", "جديد")))
+    if adj_masc not in VOCAB_DICTIONARY["adj"]:
+        adj_masc = random.choice(("مبتكر", "ذكي", "خفيف", "مفيد", "ممتع", "نادر", "متكتك", "مضبوط"))
+    adj_fem = _feminize_adj(adj_masc)
 
+    if category == "intro":
+        return f"{interj}! بحثت في السوق ولقيت لك {noun} {adj_fem} الآن — عطني رأيك بالتصويت!"
+    if category == "greeting":
+        return f"{interj}! نورت السوق — جاهز أبحث لك عن {noun} {adj_fem} متى ما بغيت."
+    if category == "fire":
+        return f"{interj}! ذوقك عالي — هذه ال{noun} {adj_fem} وتستاهل التنفيذ فوراً!"
+    if category == "gem":
+        return f"{interj}! لقطت معي — {noun} {adj_fem} ونادرة فعلاً!"
+    if category == "video":
+        return f"{interj}! تنفع لقطة قوية للمقطع — {noun} {adj_fem} وسريعة الفهم!"
+    if category == "play":
+        return f"{interj}! {noun} {adj_fem} وخفيفة على اللعب والتجربة!"
+    if category == "improve":
+        return f"{interj}! فهمت قصدك — بأراجعها وأجعلها {noun} أكثر توازناً ووضوحاً."
     if category == "skip":
-        return f"{interj}! {verb} {noun} → {adj} ({conn})"
+        return f"{interj}! ولا يهمك — أحذف هذه وأبحث عن {noun} مختلفة تماماً الآن."
     if category == "beg":
-        return f"{interj}… {noun} ({FLAT_DICTIONARY.get(noun, '')}) • {verb} {conn}!"
+        return f"{interj}… لا تخلّيني بدون تصويت، كل صوت يرفع خبرتي (XP) ويثبت مكاني بالقرية!"
     if category == "iq":
-        return f"🧠 {verb} {noun} {adj} — ({adj}: {FLAT_DICTIONARY.get(adj, '')})"
-    return f"{interj}! {verb} {noun} {adj} {conn}"
+        meaning = FLAT_DICTIONARY.get(adj_masc, "مبنية على منطق واضح")
+        return f"🧠 استنتجت أن هذه ال{noun} {adj_fem} — ({adj_masc}: {meaning})."
+    return f"{interj}! عندي لك {noun} {adj_fem} تستاهل التجربة."
 
 
 def pick_reply_for_text(text: str) -> str:
