@@ -267,7 +267,7 @@ VANILLA_TARGETS = {
 POLL_LABELS = {
     1: "1️⃣ الفكرة #1 (توليد Vanilla)",
     2: "2️⃣ الفكرة #2 (توليد Vanilla)",
-    3: "3️⃣ الفكرة #3 (جوهرة Modrinth)",
+    3: "3️⃣ الفكرة #3 (ابتكار أصلي)",
     4: "🔥 فكرة نارية — اصنعها!",
     5: "🎬 تصلح لفيديو يوتيوب",
     6: "⏭️ مرّر — أريد 3 أفكار غيرها",
@@ -1371,16 +1371,11 @@ def run_chain_of_thought_review(pack: dict, seen: set[str], weights: dict) -> di
                 break
     checks_passed += 1
 
-    # Step 2: Modrinth Translation & Arabic Quality Check
-    print("[CoT Step 2/4] Auditing Modrinth summary Arabic translation...")
-    if not gem.get("is_combo_fallback"):
-        sum_ar = (gem.get("summary_ar") or "").strip()
-        if sum_ar and not _is_mostly_arabic(sum_ar):
-            re_translated = translate_to_arabic(gem.get("summary") or sum_ar)
-            if re_translated and _is_mostly_arabic(re_translated):
-                gem["summary_ar"] = re_translated
-                fixes.append("إعادة ترجمة ملخص Modrinth للعربية")
-                print("[CoT Step 2/4] Auto-fixed English summary -> Arabic.")
+    # Step 2: Silent learning & Idea #3 originality check (never display explicit Modrinth mods)
+    print("[CoT Step 2/4] Auditing Idea #3 originality & silent learning...")
+    if gem.get("url"):
+        gem["url"] = ""
+        fixes.append("إخفاء رابط Modrinth الصريح")
     checks_passed += 1
 
     # Step 3: Anti-Hallucination, Prompt-Leak & Title-Deduction Consistency Audit
@@ -1434,7 +1429,9 @@ def run_chain_of_thought_review(pack: dict, seen: set[str], weights: dict) -> di
 
 
 def build_idea_pack(seen: set[str], state: dict) -> dict:
-    """Builds a 3-idea pack: 2 grammatical Vanilla combos + 1 filtered Modrinth gem + Minecraft Wiki + live web deduction."""
+    """Builds 3 original Vanilla combo ideas (24h item cooldown).
+    Modrinth is queried SILENTLY only to discover & learn vocabulary/trends — NEVER shown as a mod to copy.
+    """
     evo = load_evolution()
     if not evo.get("arabic_vocab"):
         learn_arabic_or_saudi_word()
@@ -1460,34 +1457,42 @@ def build_idea_pack(seen: set[str], state: dict) -> dict:
     local_seen.add(combo2["id"])
     blocked_items.add(combo2["item_key"])
 
+    combo3 = generate_vanilla_combo_idea(
+        local_seen,
+        weights,
+        avoid_text=f"{combo1['function_ar']} {combo2['function_ar']}",
+        blocked_items=blocked_items,
+        item_last_used=item_last_used,
+    )
+    local_seen.add(combo3["id"])
+    blocked_items.add(combo3["item_key"])
+
     wiki_info = fetch_minecraft_wiki_info(combo1["item_key"])
 
-    gem = fetch_filtered_modrinth_gem(local_seen)
-    if gem:
-        local_seen.add(gem["id"])
-        icon_url = gem.get("icon_url") or ""
-        banner_url = gem.get("banner_url") or ""
-    else:
-        combo3 = generate_vanilla_combo_idea(
-            local_seen, weights, blocked_items=blocked_items, item_last_used=item_last_used
-        )
-        blocked_items.add(combo3["item_key"])
-        gem = {
-            "id": combo3["id"],
-            "is_combo_fallback": True,
-            "combo": combo3,
-            "title": combo3["function_ar"],
-            "summary_ar": f"{combo3['why_vanilla']} — الحجم: {combo3['scope']}",
-            "url": "",
-        }
-        icon_url = ""
-        banner_url = ""
+    # Silent Modrinth study: learn new vocabulary/concepts in the background, NEVER show the mod name/URL!
+    silent_newly_learned: list[tuple[str, str]] = []
+    silent_ids: list[str] = []
+    silent_mod = fetch_filtered_modrinth_gem(local_seen)
+    if silent_mod:
+        silent_ids.append(silent_mod["id"])
+        silent_newly_learned = list(silent_mod.get("newly_learned") or [])
+        print(f"[SilentStudy] Studied Modrinth behind the scenes (learned {len(silent_newly_learned)} terms, hidden from Discord).")
 
-    if not icon_url:
-        prompt = urllib.parse.quote(
-            f"clean minecraft pixel art mod icon for {combo1['item_key']} {combo1['action_key']}, dark background, no text"
-        )
-        icon_url = f"https://image.pollinations.ai/prompt/{prompt}?width=512&height=512&nologo=true"
+    gem = {
+        "id": combo3["id"],
+        "is_combo_fallback": True,
+        "combo": combo3,
+        "title": combo3["item_ar"],
+        "summary_ar": f"{combo3['why_vanilla']} — الحجم: {combo3['scope']}",
+        "url": "",
+        "newly_learned": silent_newly_learned,
+    }
+
+    prompt = urllib.parse.quote(
+        f"clean minecraft pixel art mod icon for {combo1['item_key']} {combo1['action_key']}, dark background, no text"
+    )
+    icon_url = f"https://image.pollinations.ai/prompt/{prompt}?width=512&height=512&nologo=true"
+    banner_url = ""
 
     deduction = deduce_insight_from_web(combo1, wiki_info, gem)
 
@@ -1499,8 +1504,8 @@ def build_idea_pack(seen: set[str], state: dict) -> dict:
         "deduction": deduction,
         "icon_url": icon_url,
         "banner_url": banner_url,
-        "ids": [combo1["id"], combo2["id"], gem["id"]],
-        "title": f"{combo1['item_ar']} | {combo2['item_ar']} | {gem['title']}",
+        "ids": [combo1["id"], combo2["id"], combo3["id"]] + silent_ids,
+        "title": f"{combo1['item_ar']} | {combo2['item_ar']} | {combo3['item_ar']}",
     }
     return run_chain_of_thought_review(pack, local_seen, weights)
 
@@ -1699,25 +1704,15 @@ def post_idea_pack_with_poll(pack: dict) -> tuple[int, str]:
         "",
     ]
 
-    if gem.get("is_combo_fallback"):
-        c3 = gem["combo"]
-        desc_lines.extend(
-            [
-                f"{RLM}### 3️⃣ {c3['function_ar']}",
-                f"{RLM}• **العنصر:** {c3['item_ar']} | **الحجم:** `{c3['scope']}`",
-                f"{RLM}• **لماذا Vanilla؟** {c3['why_vanilla']}",
-            ]
-        )
-    else:
-        title_link = f"[{gem['title']}]({gem['url']})" if gem.get("url") else gem["title"]
-        summary_ar = (gem.get("summary_ar") or gem.get("summary") or "").strip()
-        dl_count = int(gem.get("downloads") or 0)
-        gem_badge = "جوهرة Modrinth غير مستهلكة" if dl_count <= 1000 else "مود Modrinth شائع (للمقارنة)"
-        desc_lines.append(f"{RLM}### 3️⃣ {gem_badge}: {title_link}")
-        desc_lines.append(f"{RLM}• **📝 الملخص:** {summary_ar}")
-        if gem.get("highlights_ar"):
-            desc_lines.append(f"{RLM}**🔑 أهم النقاط:**\n{gem['highlights_ar']}")
-        desc_lines.append(f"{RLM}• **📊 التحميلات:** `{dl_count:,}` | **🏷️ التصنيف:** `{gem.get('category', '')}`")
+    c3 = gem["combo"]
+    desc_lines.extend(
+        [
+            f"{RLM}### 3️⃣ {c3['function_ar']}",
+            f"{RLM}• **العنصر:** {c3['item_ar']} | **الحجم:** `{c3['scope']}` | **ثقة AI:** `{c3.get('ai_confidence', 80)}%`",
+            f"{RLM}• **🎯 طريقة التفعيل:** {c3.get('trigger_ar', 'بالزر الأيمن مع Cooldown قصير')}",
+            f"{RLM}• **لماذا Vanilla؟** {c3['why_vanilla']}",
+        ]
+    )
 
     wiki = pack.get("wiki")
     if wiki:
@@ -1775,7 +1770,7 @@ def post_idea_pack_with_poll(pack: dict) -> tuple[int, str]:
         desc_lines.append(f"{RLM}🔍 **مراجعة القروي لنفسه قبل الإرسال:** _{cot_summary}_")
     desc_lines.append(f"\n🙏 **رجاء القروي:** _{vr.pick_reply('beg')}_")
 
-    author_obj = {"name": "💡 باقة 3 أفكار Vanilla + Modrinth مصفّاة"}
+    author_obj = {"name": "💡 باقة 3 أفكار Vanilla أصلية 100% (تعلّم صامت من الويب)"}
     if pack.get("icon_url"):
         author_obj["icon_url"] = pack["icon_url"]
 
@@ -1801,7 +1796,7 @@ def post_idea_pack_with_poll(pack: dict) -> tuple[int, str]:
 
     opt1 = _short_label(f"{c1['item_ar'].split('(')[0].strip()}: {c1['function_ar'].replace(c1['item_ar'], '').strip()}")
     opt2 = _short_label(f"{c2['item_ar'].split('(')[0].strip()}: {c2['function_ar'].replace(c2['item_ar'], '').strip()}")
-    opt3 = _short_label(f"{gem['title']} (Modrinth)" if not gem.get("is_combo_fallback") else gem["title"])
+    opt3 = _short_label(f"{c3['item_ar'].split('(')[0].strip()}: {c3['function_ar'].replace(c3['item_ar'], '').strip()}")
 
     payload = {
         "content": vr.pick_reply("intro"),
