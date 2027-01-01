@@ -1313,6 +1313,21 @@ def _is_semantically_duplicate(candidate_text: str, recent_texts: list[str], thr
 
 
 ITEM_COOLDOWN_IDEAS = 10  # Don't reuse the same item until after 10 ideas (optional after that)
+WORD_COOLDOWN_IDEAS = 5   # Forbid repeating the same action/content word across the last 5 ideas
+
+IDEA_STOPWORDS = frozenset({
+    "على", "إلى", "الى", "عند", "عندما", "كلما", "قبل", "بعد", "أثناء", "بدون",
+    "حتى", "فقط", "نحو", "ضد", "حول", "فوق", "تحت", "بشكل", "التي", "الذي",
+    "منها", "معها", "مؤقتا", "مؤقتاً", "للحظات", "ثوان", "ثانية", "الآن", "اليوم",
+    "أكثر", "اكثر", "قلوب", "الأرض", "السيرفر", "محيطك", "المحيطة", "القريبة",
+})
+
+
+def _extract_idea_words(text: str) -> set[str]:
+    if not text:
+        return set()
+    tokens = re.findall(r"[\u0621-\u064A]{3,}", text)
+    return {t for t in tokens if t not in IDEA_STOPWORDS}
 
 
 def _get_cooled_down_items(state: dict) -> set[str]:
@@ -1332,6 +1347,28 @@ def _record_item_cooldown(state: dict, item_keys: list[str]) -> None:
     state["recent_item_keys"] = recent[-ITEM_COOLDOWN_IDEAS:]
 
 
+def _get_cooled_down_words(state: dict) -> set[str]:
+    recent_sets = state.get("recent_idea_word_sets") or []
+    if not isinstance(recent_sets, list):
+        return set()
+    active = recent_sets[-WORD_COOLDOWN_IDEAS:]
+    state["recent_idea_word_sets"] = active
+    merged: set[str] = set()
+    for grp in active:
+        if isinstance(grp, list):
+            merged.update(str(w) for w in grp if w)
+    return merged
+
+
+def _record_word_cooldown(state: dict, idea_texts: list[str]) -> None:
+    recent_sets = list(state.get("recent_idea_word_sets") or [])
+    for txt in idea_texts:
+        words = sorted(_extract_idea_words(txt))
+        if words:
+            recent_sets.append(words)
+    state["recent_idea_word_sets"] = recent_sets[-WORD_COOLDOWN_IDEAS:]
+
+
 def generate_vanilla_combo_idea(
     seen: set[str],
     weights: dict,
@@ -1339,6 +1376,7 @@ def generate_vanilla_combo_idea(
     blocked_items: set[str] | None = None,
     item_last_used: dict | None = None,
     recent_texts: list[str] | None = None,
+    blocked_words: set[str] | None = None,
 ) -> dict:
     """Physically coherent, semantically deduplicated Vanilla idea generator ranked by VillagerAI (UCB1 + TF-IDF + IRT)."""
     item_w = weights.get("items") or {}
@@ -1346,6 +1384,7 @@ def generate_vanilla_combo_idea(
     ai = vai.get_ai()
     blocked = set(blocked_items or ())
     recent_pool = list(recent_texts or ())
+    forbidden_words = set(blocked_words or ())
 
     # Strictly exclude items used in the last 10 ideas (or earlier in this same pack)
     available_items = [it for it in VANILLA_ITEMS if it[0] not in blocked]
@@ -1353,7 +1392,8 @@ def generate_vanilla_combo_idea(
         available_items = VANILLA_ITEMS
 
     candidates = []
-    for _ in range(90):
+    backup_candidates = []
+    for _ in range(140):
         item_key, item_ar, is_fem, why_vanilla = _weighted_choice(available_items, item_w)
         i_traits = ITEM_TRAITS.get(item_key, {"solid"})
 
@@ -1390,27 +1430,37 @@ def generate_vanilla_combo_idea(
             scope=weight_tag,
         )
         irt_meta = ai.irt_evaluate(feats, scope=weight_tag)
-        candidates.append(
-            {
-                "id": combo_id,
-                "item_key": item_key,
-                "action_key": act_key,
-                "item_ar": item_ar,
-                "function_ar": fn_ar,
-                "trigger_ar": GAMEPLAY_TRIGGERS.get(act_key, "عند الاستخدام بالزر الأيمن مع Cooldown قصير"),
-                "why_vanilla": why_vanilla,
-                "scope": weight_tag,
-                "ai_score": raw_score,
-                "ai_confidence": conf_pct,
-                "irt": irt_meta,
-            }
-        )
-        if len(candidates) >= 6:
-            break
+        cand = {
+            "id": combo_id,
+            "item_key": item_key,
+            "action_key": act_key,
+            "item_ar": item_ar,
+            "function_ar": fn_ar,
+            "trigger_ar": GAMEPLAY_TRIGGERS.get(act_key, "عند الاستخدام بالزر الأيمن مع Cooldown قصير"),
+            "why_vanilla": why_vanilla,
+            "scope": weight_tag,
+            "ai_score": raw_score,
+            "ai_confidence": conf_pct,
+            "irt": irt_meta,
+        }
+        overlap_cnt = len(_extract_idea_words(fn_ar) & forbidden_words)
+        if overlap_cnt == 0:
+            candidates.append(cand)
+            if len(candidates) >= 6:
+                break
+        else:
+            cand["_word_overlap"] = overlap_cnt
+            backup_candidates.append(cand)
 
     if candidates:
         candidates.sort(key=lambda c: c["ai_score"], reverse=True)
         return candidates[0]
+    if backup_candidates:
+        # Strictest possible fallback: fewest repeated words first, then highest AI score
+        backup_candidates.sort(key=lambda c: (c["_word_overlap"], -c["ai_score"]))
+        best = backup_candidates[0]
+        best.pop("_word_overlap", None)
+        return best
 
     item_key, item_ar, is_fem, why_vanilla = random.choice(available_items)
     act_key, verb_m, verb_f, suffix, weight_tag, compat_targets = random.choice(VANILLA_ACTIONS)
@@ -1606,6 +1656,7 @@ def build_idea_pack(seen: set[str], state: dict) -> dict:
     weights = {"items": evo.get("item_weights") or {}, "actions": evo.get("action_weights") or {}}
     local_seen = set(seen)
     blocked_items = _get_cooled_down_items(state)
+    blocked_words = _get_cooled_down_words(state)
     item_last_used = state.get("item_last_used") or {}
     recent_texts = list(dict.fromkeys(list(state.get("recent_idea_texts") or []) + kdb.get_recent_idea_texts(50)))[-50:]
 
@@ -1615,9 +1666,11 @@ def build_idea_pack(seen: set[str], state: dict) -> dict:
         blocked_items=blocked_items,
         item_last_used=item_last_used,
         recent_texts=recent_texts,
+        blocked_words=blocked_words,
     )
     local_seen.add(combo1["id"])
     blocked_items.add(combo1["item_key"])
+    blocked_words.update(_extract_idea_words(combo1["function_ar"]))
     recent_texts.append(combo1["function_ar"])
 
     combo2 = generate_vanilla_combo_idea(
@@ -1627,9 +1680,11 @@ def build_idea_pack(seen: set[str], state: dict) -> dict:
         blocked_items=blocked_items,
         item_last_used=item_last_used,
         recent_texts=recent_texts,
+        blocked_words=blocked_words,
     )
     local_seen.add(combo2["id"])
     blocked_items.add(combo2["item_key"])
+    blocked_words.update(_extract_idea_words(combo2["function_ar"]))
     recent_texts.append(combo2["function_ar"])
 
     combo3 = generate_vanilla_combo_idea(
@@ -1639,6 +1694,7 @@ def build_idea_pack(seen: set[str], state: dict) -> dict:
         blocked_items=blocked_items,
         item_last_used=item_last_used,
         recent_texts=recent_texts,
+        blocked_words=blocked_words,
     )
     local_seen.add(combo3["id"])
     blocked_items.add(combo3["item_key"])
@@ -2019,6 +2075,7 @@ def _save_pack_to_state(state: dict, pack: dict, msg_id: str) -> None:
         used_keys.append(gem_info["combo"].get("item_key", ""))
         combos_to_log.append(gem_info["combo"])
     _record_item_cooldown(state, used_keys)
+    _record_word_cooldown(state, [c_obj.get("function_ar", "") for c_obj in combos_to_log])
     recent_list = list(state.get("recent_idea_texts") or [])
     for c_obj in combos_to_log:
         txt = c_obj.get("function_ar", "")
