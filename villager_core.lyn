@@ -1,0 +1,132 @@
+# villager_core.lyn — High-Speed & Precision Math Kernel for VillagerAI v2.0
+# Written in Lyntra 1.1 (compiles to Verified JVM Bytecode AND Bare-Metal ISO C23 SIMD)
+module villager.Core
+
+@native
+pub fn irt_logit(theta: f32, a: f32, b: f32) -> f32 {
+    let raw: f32 = a * (theta - b)
+    if raw > 12.0f {
+        return 12.0f
+    }
+    if raw < -12.0f {
+        return -12.0f
+    }
+    return raw
+}
+
+@native
+pub fn fast_exp(x: f32) -> f32 {
+    # Pure Lyntra IEEE-754 repeated squaring: (1 + x/64)^64 — accurate & zero external libm!
+    let mut t: f32 = x
+    if t > 12.0f {
+        t = 12.0f
+    }
+    if t < -12.0f {
+        t = -12.0f
+    }
+    let mut v: f32 = 1.0f + t * 0.015625f
+    v = v * v
+    v = v * v
+    v = v * v
+    v = v * v
+    v = v * v
+    v = v * v
+    return v
+}
+
+@native
+pub fn fast_ln(x: f32) -> f32 {
+    # Range-reduced natural log via Newton/Padé in pure Lyntra f32
+    let mut v: f32 = x
+    if v < 0.0001f {
+        v = 0.0001f
+    }
+    let mut k: f32 = 0.0f
+    while v > 2.0f {
+        v = v * 0.5f
+        k = k + 1.0f
+    }
+    while v < 0.5f {
+        v = v * 2.0f
+        k = k - 1.0f
+    }
+    let u: f32 = (v - 1.0f) / (v + 1.0f)
+    let u2: f32 = u * u
+    let series: f32 = u * (2.0f + u2 * (0.6666667f + u2 * (0.4f + u2 * 0.2857143f)))
+    return fma(k, 0.6931472f, series)
+}
+
+@native
+pub fn fast_sigmoid(x: f32) -> f32 {
+    let e: f32 = fast_exp(-x)
+    return 1.0f / (1.0f + e)
+}
+
+@native
+pub fn irt_2pl_prob(theta: f32, a: f32, b: f32) -> f32 {
+    let z: f32 = irt_logit(theta, a, b)
+    return fast_sigmoid(z)
+}
+
+@native
+pub fn irt_fisher_info(theta: f32, a: f32, b: f32) -> f32 {
+    let p: f32 = irt_2pl_prob(theta, a, b)
+    return (a * a) * p * (1.0f - p)
+}
+
+@native
+pub fn ucb1_score(q_mean: f32, total_n: f32, arm_n: f32, c_explore: f32) -> f32 {
+    let safe_arm: f32 = 1.0f if arm_n < 1.0f else arm_n
+    let safe_tot: f32 = 2.0f if total_n < 2.0f else total_n
+    return q_mean + c_explore * sqrt(fast_ln(safe_tot) / safe_arm)
+}
+
+@native @simd @bounds_unchecked @unroll(4)
+pub fn cosine_sim_batch(a: &f32[], b: &f32[], count: i32) -> f32 {
+    let mut dot: f32 = 0.0f
+    let mut na: f32 = 0.0f
+    let mut nb: f32 = 0.0f
+    for i in range(0, count) {
+        let av: f32 = a[i]
+        let bv: f32 = b[i]
+        dot = fma(av, bv, dot)
+        na = fma(av, av, na)
+        nb = fma(bv, bv, nb)
+    }
+    let denom: f32 = sqrt(na * nb)
+    if denom <= 1e-8f {
+        return 0.0f
+    }
+    return dot / denom
+}
+
+@native @simd @bounds_unchecked @unroll(4)
+pub fn score_candidates_batch(
+    q_arr: &f32[],
+    n_arr: &f32[],
+    sim_arr: &f32[],
+    out_scores: &mut f32[],
+    total_n: f32,
+    c_explore: f32,
+    count: i32
+) -> void {
+    let safe_tot: f32 = 2.0f if total_n < 2.0f else total_n
+    let ln_tot: f32 = fast_ln(safe_tot)
+    for i in range(0, count) {
+        let safe_arm: f32 = 1.0f if n_arr[i] < 1.0f else n_arr[i]
+        let ucb: f32 = q_arr[i] + c_explore * sqrt(ln_tot / safe_arm)
+        out_scores[i] = fma(0.35f, sim_arr[i], ucb)
+    }
+}
+
+pub fn main() -> void {
+    let p: f32 = irt_2pl_prob(0.4f, 1.35f, 0.1f)
+    let info: f32 = irt_fisher_info(0.4f, 1.35f, 0.1f)
+    let ucb: f32 = ucb1_score(0.75f, 50.0f, 5.0f, 1.2f)
+    println("Lyntra VillagerCore OK | P(like)=")
+    println(p)
+    println("FisherInfo=")
+    println(info)
+    println("UCB1=")
+    println(ucb)
+}

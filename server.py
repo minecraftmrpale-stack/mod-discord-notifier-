@@ -4,6 +4,7 @@ import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import idea_generator as ig
+import lyntra_bridge as lb
 
 POLL_INTERVAL_S = int(os.environ.get("POLL_INTERVAL_S", "8"))
 IDEA_INTERVAL_S = int(os.environ.get("IDEA_INTERVAL_S", "7200"))  # 2 hours
@@ -55,6 +56,7 @@ class HealthHandler(BaseHTTPRequestHandler):
             f"total_words={tot_cnt}\n"
             f"mode={mode_now}\n"
             f"world_sync_count={sync_cnt}\n"
+            f"math_backend={lb.BACKEND}\n"
             f"last_word={STATUS['last_word']}\n"
             f"last_error={STATUS['last_error']}\n"
         )
